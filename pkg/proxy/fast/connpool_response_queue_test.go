@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"github.com/valyala/fasthttp"
 )
 
 // TestReadLoopAcceptsBytesBeforeNextRequestWrite models the gap in roundTrip:
