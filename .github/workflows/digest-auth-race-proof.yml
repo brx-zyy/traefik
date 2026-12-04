@@ -1,0 +1,63 @@
+name: DigestAuth concurrency proof
+
+on:
+  pull_request:
+    branches:
+      - '*'
+    paths:
+      - 'pkg/middlewares/auth/**'
+      - '.github/workflows/digest-auth-race-proof.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  digest-auth-race:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v4
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: '.go-version'
+          cache: true
+      - name: Install formatter for import diff
+        uses: golangci/golangci-lint-action@1e7e51e771db61008b38414a730f564565cf7c20
+        with:
+          version: v2.14.0
+          install-only: true
+      - name: Show required import formatting
+        run: golangci-lint fmt --diff pkg/middlewares/auth/digest_auth_concurrency_test.go
+      - name: Run concurrent nonce-count probes with race detector
+        env:
+          CGO_ENABLED: 1
+        shell: bash
+        run: |
+          set +e
+          go test -race -v -count=25 -run '^TestDigestAuthConcurrent(Replay|OutOfOrder|Rollback)$' ./pkg/middlewares/auth 2>&1 | tee /tmp/digest-auth-race.log
+          test_status=${PIPESTATUS[0]}
+          set -e
+
+          identical_rounds=$(grep -c 'identical nonce-count=1 replay requests=64;' /tmp/digest-auth-race.log || true)
+          duplicate_replay_rounds=$(grep -Ec 'identical nonce-count=1 replay requests accepted=[2-9][0-9]*; want exactly 1' /tmp/digest-auth-race.log || true)
+          out_of_order_rounds=$(grep -c 'out-of-order round' /tmp/digest-auth-race.log || true)
+          rollback_rounds=$(grep -c 'rollback round' /tmp/digest-auth-race.log || true)
+          total_rounds=300
+
+          if [ "$test_status" -ne 0 ] \
+            && grep -q 'WARNING: DATA RACE' /tmp/digest-auth-race.log \
+            && grep -q 'race detected during execution of test' /tmp/digest-auth-race.log \
+            && [ "$identical_rounds" -eq "$total_rounds" ] \
+            && [ "$out_of_order_rounds" -eq "$total_rounds" ] \
+            && [ "$rollback_rounds" -eq "$total_rounds" ] \
+            && ! grep -Eq 'request failed:|no concurrent nonce-count request|baseline request (failed|status=)|replay probe failed:|unexpected (concurrent |replay )?response status|did not reach the protected handler' /tmp/digest-auth-race.log; then
+            echo "PASS: data race detected; all $total_rounds rounds of each probe completed."
+            echo "Identical-header duplicate-acceptance rounds: $duplicate_replay_rounds/$total_rounds."
+            echo "A duplicate acceptance is recorded as security evidence, not treated as a harness failure."
+          else
+            echo "FAIL: race evidence or probe completion checks were not satisfied."
+            echo "go test exit status: $test_status; identical-header rounds: $identical_rounds/$total_rounds; duplicate-acceptance rounds: $duplicate_replay_rounds; out-of-order rounds: $out_of_order_rounds/$total_rounds; rollback rounds: $rollback_rounds/$total_rounds"
+            exit 1
+          fi
