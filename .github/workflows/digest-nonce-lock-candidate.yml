@@ -19,7 +19,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: '1.25.x'
+          go-version: '1.27.0'
           cache: false
 
       - name: Apply candidate lock fix to exact dependency revision
@@ -79,6 +79,31 @@ jobs:
           go mod tidy
           echo "Patched dependency source: $PATCHED"
           grep -n -A35 -B5 'Make nonce-count validation' "$PATCHED/digest.go"
+
+      - name: Run actual Traefik DigestAuth middleware with patched dependency
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE"
+          go mod edit -replace="github.com/abbot/go-http-auth=$RUNNER_TEMP/go-http-auth-patched"
+          go test -race -count=5 -v ./pkg/middlewares/auth -run '^TestDigestAuthConcurrentIdenticalReplay
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd research/go-http-auth-dependency-repro
+          LOG="$RUNNER_TEMP/digest-patched-test.log"
+          go test -race -count=20 -v ./... 2>&1 | tee "$LOG"
+          if grep -Eq 'accepted=([2-9]|[1-9][0-9]+)' "$LOG"; then
+            echo "::error::A replay round accepted the identical Digest header more than once."
+            exit 1
+          fi
+          COUNT="$(grep -c 'dependency-only identical-header replay:' "$LOG" || true)"
+          if [ "$COUNT" -ne 20 ]; then
+            echo "::error::Expected 20 replay rounds, observed $COUNT."
+            exit 1
+          fi
+          echo "PASS: 20 rounds completed; no round accepted the identical header more than once."
+
 
       - name: Run repeated replay test with race detector
         shell: bash
