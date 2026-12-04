@@ -1,0 +1,66 @@
+name: Digest middleware replay candidate fix
+
+on:
+  push:
+    branches:
+      - research/digest-auth-exclusive-lock-fix
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  patched-middleware-replay:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.0'
+          cache: false
+      - name: Patch pinned dependency and test actual Traefik middleware
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="v0.4.1-0.20260804094822-b975dcaa8c48"
+          DEP_DIR="$(go mod download -json "github.com/containous/go-http-auth@${VERSION}" | jq -r .Dir)"
+          test -n "$DEP_DIR"
+          PATCHED="$RUNNER_TEMP/go-http-auth-patched"
+          cp -a "$DEP_DIR" "$PATCHED"
+          chmod -R u+w "$PATCHED"
+          python3 - "$PATCHED/digest.go" <<'PY'
+          import pathlib, re, sys
+          p = pathlib.Path(sys.argv[1])
+          s = p.read_text()
+          old = '\tda.mutex.RLock()\n\tdefer da.mutex.RUnlock()\n'
+          assert s.count(old) == 1
+          s = s.replace(old, '', 1)
+          pattern = re.compile(r'\tclient, ok := da\.clients\[auth\["nonce"\]\].*?\tclient\.lastSeen = time\.Now\(\)\.UnixNano\(\)', re.S)
+          m = pattern.search(s)
+          assert m
+          block = """\tda.mutex.Lock()
+          client, ok := da.clients[auth["nonce"]]
+          if !ok {
+          \tda.mutex.Unlock()
+          \treturn "", nil
+          }
+          lastSeenNc := client.nc
+          if lastSeenNc != 0 && !da.IgnoreNonceCount {
+          \tif nc == lastSeenNc {
+          \t\tda.mutex.Unlock()
+          \t\treturn "", nil
+          \t}
+          \tif nc < lastSeenNc {
+          \t\tstale := "stale"
+          \t\tda.mutex.Unlock()
+          \t\treturn "", &stale
+          \t}
+          }
+          client.nc = nc
+          client.lastSeen = time.Now().UnixNano()
+          da.mutex.Unlock()"""
+          p.write_text(s[:m.start()] + block + s[m.end():])
+          PY
+          cd "$GITHUB_WORKSPACE"
+          go mod edit -replace="github.com/abbot/go-http-auth=$PATCHED"
+          go test -race -count=5 -v ./pkg/middlewares/auth -run '^TestDigestAuthConcurrentIdenticalReplay$'
