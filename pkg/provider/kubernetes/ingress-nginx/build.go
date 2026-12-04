@@ -1375,6 +1375,7 @@ func ingressPathKey(namespace, host string, pa netv1.HTTPIngressPath) string {
 }
 
 // ingressRoutePathKey identifies a routing slot across all namespaces.
+// It is used to prevent duplicate cross-namespace claims for an identical route.
 func ingressRoutePathKey(host string, pa netv1.HTTPIngressPath) string {
 	pathType := ptr.Deref(pa.PathType, netv1.PathTypePrefix)
 	return strings.ToLower(host) + "\x00" + pa.Path + "\x00" + string(pathType)
