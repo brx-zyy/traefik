@@ -5,7 +5,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"sync"
-	"sync/atomic"\n\t"strings"
+	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/traefik/traefik/v3/pkg/config/dynamic"
