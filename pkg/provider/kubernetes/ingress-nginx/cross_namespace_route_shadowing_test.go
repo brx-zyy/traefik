@@ -102,7 +102,7 @@ func TestCrossNamespaceDuplicateIngressRoutesPreserveAuthAtMuxerBoundary(t *test
 				continue
 			}
 			switch router.Service {
-			case "victim-6-victim-app-10-victim-backend-2-80":
+			case makeKey("victim", "victim-app", "victim-backend", "80"):
 				victimRouter = name
 			default:
 				if router.Service != "" && router.Service != unavailableServiceName {
@@ -124,7 +124,12 @@ func TestCrossNamespaceDuplicateIngressRoutesPreserveAuthAtMuxerBoundary(t *test
 			}
 			// Model the security boundary: the victim's generated ForwardAuth
 			// middleware denies an unauthenticated request; the tenant has none.
-			hasAuth := len(router.Middlewares) > 0
+			hasAuth := false
+			for _, middlewareName := range router.Middlewares {
+				if middleware := conf.HTTP.Middlewares[middlewareName]; middleware != nil && middleware.ForwardAuth != nil {
+					hasAuth = true
+				}
+			}
 			handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				if hasAuth {
 					http.Error(w, "unauthorized", http.StatusUnauthorized)
