@@ -45,12 +45,12 @@ jobs:
           source = pathlib.Path(sys.argv[1])
           s = source.read_text()
           anchor = "type digestClient struct {"
-          hook = "// DigestAuthAfterNonceRead is injected only by the research CI reproducer.\\nvar DigestAuthAfterNonceRead func()\\n\\n"
+          hook = "// DigestAuthAfterNonceRead is injected only by the research CI reproducer.\nvar DigestAuthAfterNonceRead func()\n\n"
           assert s.count(anchor) == 1
           s = s.replace(anchor, hook + anchor, 1)
-          anchor2 = "\\tlastSeenNc := client.nc\\n"
+          anchor2 = "\tlastSeenNc := client.nc\n"
           assert s.count(anchor2) == 1
-          s = s.replace(anchor2, anchor2 + "\\tif DigestAuthAfterNonceRead != nil { DigestAuthAfterNonceRead() }\\n", 1)
+          s = s.replace(anchor2, anchor2 + "\tif DigestAuthAfterNonceRead != nil { DigestAuthAfterNonceRead() }\n", 1)
           source.write_text(s)
           test = """package auth
           import (
