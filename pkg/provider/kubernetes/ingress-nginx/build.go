@@ -291,6 +291,10 @@ func (p *Provider) build(ctx context.Context, ingressClasses []*netv1.IngressCla
 	}
 
 	// Third pass: build Servers and Locations from regular ingresses.
+	// A host/path/pathType is a single routing slot across namespaces. Keep the
+	// first Ingress in ingress-nginx ordering so a later Ingress cannot create
+	// an equal-priority router that bypasses the first Ingress's middleware.
+	claimedRoutePaths := make(map[string]string)
 	loadedSecrets := make(map[string]bool) // cross-ingress secret-load dedup
 
 	// The app-root "/" router is synthesized at most once per host, on the first
@@ -404,6 +408,13 @@ func (p *Provider) build(ctx context.Context, ingressClasses []*netv1.IngressCla
 				if pa.Backend.Service == nil {
 					continue
 				}
+
+				routePathKey := ingressRoutePathKey(rule.Host, pa)
+				if owner, exists := claimedRoutePaths[routePathKey]; exists {
+					logger.Debug().Str("path", pa.Path).Str("host", rule.Host).Str("owner", owner).Msg("Skipping duplicate Ingress route path")
+					continue
+				}
+				claimedRoutePaths[routePathKey] = ing.Namespace + "/" + ing.Name
 
 				// Resolve primary backend. Missing/unavailable services are tolerated:
 				// the location is still emitted with an empty backend so the router
@@ -1359,6 +1370,12 @@ func portString(port netv1.ServiceBackendPort) string {
 func ingressPathKey(namespace, host string, pa netv1.HTTPIngressPath) string {
 	pathType := ptr.Deref(pa.PathType, netv1.PathTypePrefix)
 	return namespace + "/" + host + pa.Path + "/" + string(pathType)
+}
+
+// ingressRoutePathKey identifies a routing slot across all namespaces.
+func ingressRoutePathKey(host string, pa netv1.HTTPIngressPath) string {
+	pathType := ptr.Deref(pa.PathType, netv1.PathTypePrefix)
+	return strings.ToLower(host) + "\x00" + pa.Path + "\x00" + string(pathType)
 }
 
 func canaryPrimaryKey(namespace string, backend netv1.IngressServiceBackend) string {
