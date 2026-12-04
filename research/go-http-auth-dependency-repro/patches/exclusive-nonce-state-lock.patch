@@ -1,0 +1,41 @@
+diff --git a/digest.go b/digest.go
+index vulnerable..candidate 100644
+--- a/digest.go
++++ b/digest.go
+@@ -132,8 +132,6 @@ func (da *DigestAuth) CheckAuth(r *http.Request) (username string, authinfo *stri
+-	da.mutex.RLock()
+-	defer da.mutex.RUnlock()
+ 	username = ""
+ 	authinfo = nil
+@@ -214,20 +212,26 @@ func (da *DigestAuth) CheckAuth(r *http.Request) (username string, authinfo *stri
+-	client, ok := da.clients[auth["nonce"]]
++	// Nonce-count validation and update must be atomic. A read lock permits
++	// concurrent requests to observe the same previous count and both pass.
++	da.mutex.Lock()
++	client, ok := da.clients[auth["nonce"]]
+ 	if !ok {
++		da.mutex.Unlock()
+ 		return "", nil
+ 	}
+ 
+ 	lastSeenNc := client.nc
+ 	if lastSeenNc != 0 && !da.IgnoreNonceCount {
+ 		if nc == lastSeenNc {
+ 			// replay attack
++			da.mutex.Unlock()
+ 			return "", nil
+ 		}
+ 		if nc < lastSeenNc {
+ 			// out of order pipelined requests, so let them know they are stale. The browser
+ 			// can then retry with the same credentials, without having to prompt the user
+ 			// again.
+ 			stale := "stale"
++			da.mutex.Unlock()
+ 			return "", &stale
+ 		}
+ 	}
+ 	client.nc = nc
+ 	client.lastSeen = time.Now().UnixNano()
++	da.mutex.Unlock()
+ 
+ 	respHA2 := H(":" + auth["uri"])
