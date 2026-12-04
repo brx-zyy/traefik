@@ -63,4 +63,4 @@ jobs:
           PY
           cd "$GITHUB_WORKSPACE"
           go mod edit -replace="github.com/abbot/go-http-auth=$PATCHED"
-          go test -race -count=5 -v ./pkg/middlewares/auth -run '^TestDigestAuthConcurrentIdenticalReplay$'
+          go test -race -count=50 -v ./pkg/middlewares/auth -run '^TestDigestAuthConcurrentIdenticalReplay$'
