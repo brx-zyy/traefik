@@ -1,0 +1,36 @@
+name: Ingress route-shadowing investigation
+
+on:
+  push:
+    branches:
+      - research/ingress-route-shadowing-live-test
+    paths:
+      - '.github/workflows/ingress-route-shadowing-live-test.yml'
+      - 'pkg/provider/kubernetes/ingress-nginx/**'
+      - 'pkg/muxer/http/**'
+      - 'pkg/server/router/**'
+      - 'go.mod'
+      - 'go.sum'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  focused-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Record revision and Go version
+        run: |
+          git rev-parse HEAD
+          go version
+      - name: Test ingress-nginx provider and HTTP muxer
+        run: go test -count=1 -v ./pkg/provider/kubernetes/ingress-nginx ./pkg/muxer/http
+      - name: Race-check focused packages
+        run: go test -race -count=1 ./pkg/provider/kubernetes/ingress-nginx ./pkg/muxer/http
