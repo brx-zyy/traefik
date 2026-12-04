@@ -1,0 +1,1 @@
+Trigger for the corrected live candidate validation workflow.
