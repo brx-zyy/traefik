@@ -116,6 +116,25 @@ jobs:
           kubectl -n tenant expose pod tenant-backend --port=5678 --target-port=5678
           kubectl -n victim run auth --image=hashicorp/http-echo:1.0.0 --port=5678 -- -listen=:5678 -status-code=401 -text=AUTH_REQUIRED
           kubectl -n victim expose pod auth --port=5678 --target-port=5678
+          kubectl -n tenant apply -f - <<'YAML'
+          apiVersion: networking.k8s.io/v1
+          kind: Ingress
+          metadata:
+            name: tenant-app
+          spec:
+            ingressClassName: nginx
+            rules:
+              - host: victim.example
+                http:
+                  paths:
+                    - path: /private
+                      pathType: Prefix
+                      backend:
+                        service:
+                          name: tenant-backend
+                          port:
+                            number: 5678
+          YAML
           kubectl -n victim apply -f - <<'YAML'
           apiVersion: networking.k8s.io/v1
           kind: Ingress
@@ -134,25 +153,6 @@ jobs:
                       backend:
                         service:
                           name: victim-backend
-                          port:
-                            number: 5678
-          YAML
-          kubectl -n tenant apply -f - <<'YAML'
-          apiVersion: networking.k8s.io/v1
-          kind: Ingress
-          metadata:
-            name: tenant-app
-          spec:
-            ingressClassName: nginx
-            rules:
-              - host: victim.example
-                http:
-                  paths:
-                    - path: /private
-                      pathType: Prefix
-                      backend:
-                        service:
-                          name: tenant-backend
                           port:
                             number: 5678
           YAML
