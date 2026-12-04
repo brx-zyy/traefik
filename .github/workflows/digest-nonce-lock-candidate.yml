@@ -33,6 +33,7 @@ jobs:
           test -n "$DEP_DIR"
           PATCHED="$RUNNER_TEMP/go-http-auth-patched"
           cp -a "$DEP_DIR" "$PATCHED"
+          chmod -R u+w "$PATCHED"
           cd "$PATCHED"
           patch --batch --forward -p1 < "$REPRO/patches/exclusive-nonce-state-lock.patch"
           cd "$REPRO"
