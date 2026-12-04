@@ -1,0 +1,29 @@
+name: DigestAuth concurrency proof
+
+on:
+  pull_request:
+    branches:
+      - '*'
+    paths:
+      - 'pkg/middlewares/auth/**'
+      - '.github/workflows/digest-auth-race-proof.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  digest-auth-race:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v4
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: '.go-version'
+          cache: true
+      - name: Run concurrent replay test with race detector
+        env:
+          CGO_ENABLED: 1
+        run: go test -race -count=1 -run '^TestDigestAuthConcurrentReplay$' ./pkg/middlewares/auth
