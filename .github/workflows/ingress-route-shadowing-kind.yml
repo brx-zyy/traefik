@@ -252,6 +252,83 @@ jobs:
           fi
           echo "RESULT: 12 fresh Traefik starts; all 60 unauthenticated requests were denied; tenant backend was never reached."
 
+      - name: Validate Ingress updates and deletion/recreation
+        run: |
+          kubectl -n default port-forward service/traefik 18080:80 18081:8080 >/tmp/traefik-state-port-forward.log 2>&1 &
+          PF_PID=$!
+          trap 'kill "$PF_PID" 2>/dev/null || true' EXIT
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:18081/api/overview >/dev/null; then break; fi
+            sleep 1
+          done
+
+          assert_router_owner() {
+            expected="$1"
+            for i in $(seq 1 45); do
+              curl -fsS http://127.0.0.1:18081/api/http/routers >/tmp/state-routers.json || true
+              actual=$(jq -r '[.[] | select(.rule | contains("victim.example")) | select(.tls == null) | .name] | join(",")' /tmp/state-routers.json 2>/dev/null || true)
+              if [ "$actual" = "$expected" ]; then
+                echo "ROUTE_OWNER expected=$expected actual=$actual"
+                return 0
+              fi
+              sleep 2
+            done
+            echo "::error::Expected HTTP route owner $expected; got $actual"
+            cat /tmp/state-routers.json || true
+            return 1
+          }
+
+          assert_protected_route() {
+            assert_router_owner "victim-6-victim-app-10-rule-0-path-0"
+            code=$(curl -sS -o /tmp/state-body.txt -w '%{http_code}' http://127.0.0.1:18080/private -H 'Host: victim.example')
+            body=$(cat /tmp/state-body.txt)
+            if [ "$code" != "401" ] || ! printf '%s' "$body" | grep -q 'AUTH_REQUIRED'; then
+              echo "::error::Protected route failed after state change: HTTP $code $body"
+              return 1
+            fi
+            echo "PROTECTED_REQUEST status=$code body=$body"
+          }
+
+          echo "=== Initial protected route after updates test starts ==="
+          assert_protected_route
+
+          echo "=== Update tenant Ingress metadata while victim exists ==="
+          kubectl -n tenant annotate ingress tenant-app research.traefik.io/update-cycle=tenant-1 --overwrite
+          assert_protected_route
+
+          echo "=== Update victim Ingress metadata while retaining auth-url ==="
+          kubectl -n victim annotate ingress victim-app research.traefik.io/update-cycle=victim-1 --overwrite
+          assert_protected_route
+
+          echo "=== Delete victim Ingress; tenant route should become the only remaining route ==="
+          kubectl -n victim delete ingress victim-app
+          assert_router_owner "tenant-6-tenant-app-10-rule-0-path-0"
+
+          echo "=== Recreate victim Ingress after tenant route is active ==="
+          kubectl -n victim apply -f - <<'YAML'
+          apiVersion: networking.k8s.io/v1
+          kind: Ingress
+          metadata:
+            name: victim-app
+            annotations:
+              nginx.ingress.kubernetes.io/auth-url: http://auth.victim.svc.cluster.local:5678/check
+          spec:
+            ingressClassName: nginx
+            rules:
+              - host: victim.example
+                http:
+                  paths:
+                    - path: /private
+                      pathType: Prefix
+                      backend:
+                        service:
+                          name: victim-backend
+                          port:
+                            number: 5678
+          YAML
+          assert_protected_route
+          echo "STATE_TRANSITION_RESULT updates=2 victim_delete=tenant_route_active victim_recreate=protected_route_restored"
+
       - name: Capture diagnostics
         if: always()
         run: |
