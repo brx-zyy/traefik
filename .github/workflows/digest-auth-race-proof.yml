@@ -26,4 +26,22 @@ jobs:
       - name: Run concurrent replay test with race detector
         env:
           CGO_ENABLED: 1
-        run: go test -race -count=1 -run '^TestDigestAuthConcurrentReplay$' ./pkg/middlewares/auth
+        shell: bash
+        run: |
+          set +e
+          go test -race -count=1 -run '^TestDigestAuthConcurrentReplay$' ./pkg/middlewares/auth 2>&1 | tee /tmp/digest-auth-race.log
+          test_status=${PIPESTATUS[0]}
+          set -e
+
+          accepted_rounds=$(grep -c 'protected handler accepted=1' /tmp/digest-auth-race.log || true)
+          if [ "$test_status" -ne 0 ] \
+            && grep -q 'WARNING: DATA RACE' /tmp/digest-auth-race.log \
+            && grep -q 'race detected during execution of test' /tmp/digest-auth-race.log \
+            && [ "$accepted_rounds" -eq 12 ] \
+            && ! grep -Eq 'request failed:|expected exactly one' /tmp/digest-auth-race.log; then
+            echo "PASS: expected dependency data race reproduced; all 12 replay rounds accepted exactly one request."
+          else
+            echo "FAIL: expected race evidence and clean replay assertions were not both observed."
+            echo "go test exit status: $test_status; replay rounds with exactly one acceptance: $accepted_rounds/12"
+            exit 1
+          fi
