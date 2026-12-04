@@ -28,13 +28,12 @@ func TestEqualPriorityDuplicateRulesFollowRegistrationOrder(t *testing.T) {
 		order []string
 		want  string
 	}{
-		{name: "victim registered first", order: []string{"victim", "tenant"}, want: "VICTIM_BACKEND"},
-		{name: "tenant registered first", order: []string{"tenant", "victim"}, want: "TENANT_BACKEND"},
+		{name: "victim registered first", order: []string{"VICTIM_BACKEND", "TENANT_BACKEND"}, want: "VICTIM_BACKEND"},
+		{name: "tenant registered first", order: []string{"TENANT_BACKEND", "VICTIM_BACKEND"}, want: "TENANT_BACKEND"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			mux := NewMuxer(parser, nil)
-			for _, route := range tc.order {
-				marker := route + "_BACKEND"
+			for _, marker := range tc.order
 				handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 					_, _ = fmt.Fprint(w, marker)
 				})
