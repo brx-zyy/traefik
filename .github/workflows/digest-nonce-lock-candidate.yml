@@ -1,0 +1,58 @@
+name: Digest nonce-lock candidate validation
+
+on:
+  push:
+    branches:
+      - research/digest-auth-exclusive-lock-fix
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  patched-dependency-replay:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out candidate branch
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.x'
+          cache: false
+
+      - name: Apply candidate patch to exact dependency revision
+        shell: bash
+        run: |
+          set -euo pipefail
+          REPRO="$GITHUB_WORKSPACE/research/go-http-auth-dependency-repro"
+          VERSION="v0.4.1-0.20260804094822-b975dcaa8c48"
+          DEP_DIR="$(go mod download -json "github.com/containous/go-http-auth@${VERSION}" | jq -r .Dir)"
+          test -n "$DEP_DIR"
+          PATCHED="$RUNNER_TEMP/go-http-auth-patched"
+          cp -a "$DEP_DIR" "$PATCHED"
+          cd "$PATCHED"
+          patch --batch --forward -p1 < "$REPRO/patches/exclusive-nonce-state-lock.patch"
+          cd "$REPRO"
+          go mod edit -replace="github.com/abbot/go-http-auth=$PATCHED"
+          echo "Patched dependency source: $PATCHED"
+          git -C "$PATCHED" diff -- digest.go || true
+
+      - name: Run repeated replay test with race detector
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd research/go-http-auth-dependency-repro
+          LOG="$RUNNER_TEMP/digest-patched-test.log"
+          go test -race -count=20 -v ./... 2>&1 | tee "$LOG"
+          if grep -Eq 'accepted=([2-9]|[1-9][0-9]+)' "$LOG"; then
+            echo "::error::A replay round accepted the identical Digest header more than once."
+            exit 1
+          fi
+          COUNT="$(grep -c 'dependency-only identical-header replay:' "$LOG" || true)"
+          if [ "$COUNT" -ne 20 ]; then
+            echo "::error::Expected 20 replay rounds, observed $COUNT."
+            exit 1
+          fi
+          echo "PASS: 20 rounds completed; no round accepted the identical header more than once."
