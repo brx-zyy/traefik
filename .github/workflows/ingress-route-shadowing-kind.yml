@@ -64,7 +64,7 @@ jobs:
           kind: Deployment
           metadata:
             name: traefik
-            namespace: traefik
+            namespace: default
           spec:
             replicas: 1
             selector:
@@ -102,11 +102,11 @@ jobs:
         run: |
           kubectl create namespace victim
           kubectl create namespace tenant
-          kubectl -n victim create deployment victim-backend --image=hashicorp/http-echo:1.0.0 --             -text=VICTIM_BACKEND
-          kubectl -n tenant create deployment tenant-backend --image=hashicorp/http-echo:1.0.0 --             -text=TENANT_BACKEND
+          kubectl -n victim create deployment victim-backend --image=hashicorp/http-echo:1.0.0 -- -listen=:5678 -text=VICTIM_BACKEND
+          kubectl -n tenant create deployment tenant-backend --image=hashicorp/http-echo:1.0.0 -- -listen=:5678 -text=TENANT_BACKEND
           kubectl -n victim expose deployment victim-backend --port=5678 --target-port=5678
           kubectl -n tenant expose deployment tenant-backend --port=5678 --target-port=5678
-          kubectl -n victim run auth --image=hashicorp/http-echo:1.0.0 --port=5678 --             -listen=:5678 -status-code=401 -text=AUTH_REQUIRED
+          kubectl -n victim run auth --image=hashicorp/http-echo:1.0.0 --port=5678 -- -listen=:5678 -status-code=401 -text=AUTH_REQUIRED
           kubectl -n victim expose pod auth --port=5678 --target-port=5678
           kubectl -n victim apply -f - <<'YAML'
           apiVersion: networking.k8s.io/v1
