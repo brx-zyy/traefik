@@ -188,35 +188,75 @@ jobs:
             echo "::error::INCONCLUSIVE: expected both duplicate routers, found $router_count"
             exit 1
           fi
-          victim_auth=$(jq '[.[] | select(.rule | contains("victim.example")) | select((.middlewares // []) | any(contains("auth")))] | length' /tmp/routers.json)
-          echo "ROUTER_SUMMARY matching=$router_count routers_with_auth_middleware=$victim_auth"
+          # The annotation is translated to a middleware named "snippet", not "auth".
+          victim_auth=$(jq '[.[] | select(.rule | contains("victim.example")) | select((.middlewares // []) | any(contains("snippet")))] | length' /tmp/routers.json)
+          echo "ROUTER_SUMMARY matching=$router_count routers_with_snippet_middleware=$victim_auth"
+          if [ "$victim_auth" -lt 1 ]; then
+            echo "::error::INCONCLUSIVE: victim auth snippet middleware is absent from the router table"
+            exit 1
+          fi
 
-          echo "=== 20 unauthenticated requests against the stable router table ==="
+          # Keep the Ingresses and backends unchanged while repeatedly restarting
+          # Traefik. This tests whether competing equal-rule routers win differently
+          # after fresh provider initialization, rather than just across requests
+          # handled by one already-built router table.
           : > /tmp/outcomes.txt
-          for i in $(seq 1 20); do
-            code=$(curl -sS -o /tmp/body.txt -w '%{http_code}' http://127.0.0.1:18080/private -H 'Host: victim.example' || true)
-            body=$(cat /tmp/body.txt 2>/dev/null || true)
-            printf '%s %s\n' "$code" "$body" | tee -a /tmp/outcomes.txt
-            sleep 0.2
+          for cycle in $(seq 1 12); do
+            echo "=== fresh Traefik start $cycle/12 ==="
+            kubectl -n default rollout restart deployment/traefik
+            kubectl -n default rollout status deployment/traefik --timeout=180s
+            ready=0
+            for i in $(seq 1 45); do
+              if curl -fsS http://127.0.0.1:18081/api/http/routers >/tmp/routers-cycle.json; then
+                count=$(jq '[.[] | select(.rule | contains("victim.example"))] | length' /tmp/routers-cycle.json)
+                if [ "$count" -ge 2 ]; then ready=1; break; fi
+              fi
+              sleep 2
+            done
+            if [ "$ready" -ne 1 ]; then
+              echo "::error::Router table did not reload after restart $cycle"
+              exit 1
+            fi
+            for i in $(seq 1 5); do
+              code=$(curl -sS -o /tmp/body.txt -w '%{http_code}' http://127.0.0.1:18080/private -H 'Host: victim.example' || true)
+              body=$(cat /tmp/body.txt 2>/dev/null || true)
+              printf 'cycle=%s %s %s\n' "$cycle" "$code" "$body" | tee -a /tmp/outcomes.txt
+              sleep 0.1
+            done
           done
           tenant=$(grep -c 'TENANT_BACKEND' /tmp/outcomes.txt || true)
           victim=$(grep -c 'VICTIM_BACKEND' /tmp/outcomes.txt || true)
           denied=$(grep -c '401 AUTH_REQUIRED' /tmp/outcomes.txt || true)
-          other=$(grep -vcE '^(401 AUTH_REQUIRED|[0-9]{3} (TENANT_BACKEND|VICTIM_BACKEND))$' /tmp/outcomes.txt || true)
-          echo "HTTP_SUMMARY tenant_backend=$tenant victim_backend=$victim auth_denied=$denied other=$other"
+          other=$(grep -vcE '^cycle=[0-9]+ (401 AUTH_REQUIRED|[0-9]{3} (TENANT_BACKEND|VICTIM_BACKEND))
+          
+      - name: Capture diagnostics
+        if: always()
+        run: |
+          kubectl get pods -A -o wide || true
+          kubectl -n victim logs pod/victim-backend --all-containers=true --tail=100 || true
+          kubectl -n tenant logs pod/tenant-backend --all-containers=true --tail=100 || true
+          kubectl -n victim describe pod/victim-backend || true
+          kubectl -n tenant describe pod/tenant-backend || true
+          kubectl get ingress -A -o yaml || true
+          kubectl -n default logs deployment/traefik --tail=300 || true
+ /tmp/outcomes.txt || true)
+          echo "HTTP_SUMMARY starts=12 requests=60 tenant_backend=$tenant victim_backend=$victim auth_denied=$denied other=$other"
+          echo "=== Per-start outcomes ==="
+          for cycle in $(seq 1 12); do
+            printf 'START_%s ' "$cycle"
+            grep -c "^cycle=$cycle .*TENANT_BACKEND" /tmp/outcomes.txt || true
+            printf 'START_%s_AUTH_DENIED ' "$cycle"
+            grep -c "^cycle=$cycle 401 AUTH_REQUIRED$" /tmp/outcomes.txt || true
+          done
           if [ "$tenant" -gt 0 ]; then
-            echo "::error::CONFIRMED: unauthenticated request reached tenant backend"
+            echo "::error::CONFIRMED: unauthenticated request reached tenant backend after fresh Traefik initialization"
             exit 1
           fi
-          if [ "$victim" -gt 0 ] || [ "$denied" -ne 20 ] || [ "$other" -gt 0 ]; then
-            echo "::error::INCONCLUSIVE: unexpected response mix; inspect router and HTTP evidence"
+          if [ "$victim" -gt 0 ] || [ "$denied" -ne 60 ] || [ "$other" -gt 0 ]; then
+            echo "::error::INCONCLUSIVE: unexpected response mix; inspect per-start evidence"
             exit 1
           fi
-          if [ "$victim_auth" -eq 0 ]; then
-            echo "::error::INCONCLUSIVE: router API did not show an auth middleware on either matching router"
-            exit 1
-          fi
-          echo "RESULT: both duplicate routers loaded; victim auth middleware present; all 20 requests denied; tenant backend not reached."
+          echo "RESULT: 12 fresh Traefik starts; all 60 unauthenticated requests were denied; tenant backend was never reached."
           
       - name: Capture diagnostics
         if: always()
