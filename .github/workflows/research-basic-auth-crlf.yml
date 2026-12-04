@@ -26,8 +26,6 @@ jobs:
       - name: Run middleware-level CRLF reproduction
         run: go test ./pkg/middlewares/auth -run '^TestResearchBasicAuthCRLFInCommonAccessLog$' -count=1 -v
       - name: Run File-provider YAML CRLF reproduction
-        run: go test ./pkg/provider/file -run '^TestResearchBasicAuthCRLFLoadedFromDynamicYAML
- -count=1 -v
+        run: go test ./pkg/provider/file -run '^TestResearchBasicAuthCRLFLoadedFromDynamicYAML$' -count=1 -v
       - name: Run real HTTP server CRLF access-log reproduction
-        run: go test ./pkg/middlewares/auth -run '^TestResearchBasicAuthCRLFThroughHTTPServer
- -count=1 -v
+        run: go test ./pkg/middlewares/auth -run '^TestResearchBasicAuthCRLFThroughHTTPServer$' -count=1 -v
