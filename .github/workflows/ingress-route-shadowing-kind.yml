@@ -192,14 +192,14 @@ jobs:
           jq '[.[] | select(.rule | contains("victim.example"))] | length' /tmp/routers.json > /tmp/router_count
           jq -r '.[] | select(.rule | contains("victim.example")) | "\(.name) rule=\(.rule) middlewares=\(.middlewares // [])"' /tmp/routers.json
           router_count=$(cat /tmp/router_count)
-          if [ "$router_count" -lt 2 ]; then
-            echo "::error::INCONCLUSIVE: expected both duplicate routers, found $router_count"
+          if [ "$router_count" -lt 1 ]; then
+            echo "::error::INCONCLUSIVE: expected the winning protected route, found $router_count
             exit 1
           fi
           # The annotation is translated to a middleware named "snippet", not "auth".
           victim_auth=$(jq '[.[] | select(.rule | contains("victim.example")) | select((.middlewares // []) | any(contains("snippet")))] | length' /tmp/routers.json)
           echo "ROUTER_SUMMARY matching=$router_count routers_with_snippet_middleware=$victim_auth"
-          if [ "$victim_auth" -lt 1 ]; then
+          if [ "$router_count" -ne 1 ] || [ "$victim_auth" -ne 1 ]; then
             echo "::error::INCONCLUSIVE: victim auth snippet middleware is absent from the router table"
             exit 1
           fi
@@ -218,7 +218,7 @@ jobs:
             for i in $(seq 1 45); do
               if curl -fsS http://127.0.0.1:18081/api/http/routers >/tmp/routers-cycle.json; then
                 count=$(jq '[.[] | select(.rule | contains("victim.example"))] | length' /tmp/routers-cycle.json)
-                if [ "$count" -ge 2 ]; then ready=1; break; fi
+                if [ "$count" -ge 1 ]; then ready=1; break; fi
               fi
               sleep 2
             done
