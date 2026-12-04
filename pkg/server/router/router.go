@@ -245,11 +245,8 @@ func (m *Manager) buildEntryPointHandler(ctx context.Context, entryPointName str
 
 	muxer.SetDefaultHandler(defaultHandler)
 
-	registrationIndex := 0
 	for routerName, routerConfig := range configs {
 		logger := log.Ctx(ctx).With().Str(logs.RouterName, routerName).Logger()
-		logger.Debug().Int("router_registration_index", registrationIndex).Msg("Registering entry point router")
-		registrationIndex++
 		ctxRouter := logger.WithContext(provider.AddInContext(ctx, routerName))
 
 		if routerConfig.Priority == 0 {
