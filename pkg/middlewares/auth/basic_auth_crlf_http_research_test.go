@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"testing"
 
 	goauth "github.com/abbot/go-http-auth"
+	"github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/require"
 	"github.com/traefik/traefik/v3/pkg/config/dynamic"
 	"github.com/traefik/traefik/v3/pkg/middlewares/accesslog"
@@ -70,4 +72,29 @@ func TestResearchBasicAuthCRLFThroughHTTPServer(t *testing.T) {
 	normalized := strings.ReplaceAll(output, "\r\n", "\n")
 	require.Contains(t, normalized, "attacker\n203.0.113.7 - forged")
 	require.Contains(t, normalized, "\n203.0.113.7 - forged", "expected CRLF username to create a second physical access-log line")
+}
+
+
+// TestResearchAccessLogFormatCRLFBehavior compares the affected line-oriented
+// formatters with JSON output for an attacker-controlled BasicAuth username.
+func TestResearchAccessLogFormatCRLFBehavior(t *testing.T) {
+	username := "attacker\r\nforged-log-entry"
+
+	entry := &logrus.Entry{Data: logrus.Fields{accesslog.ClientUsername: username}}
+
+	common, err := (&accesslog.CommonLogFormatter{}).Format(entry)
+	require.NoError(t, err)
+	require.Contains(t, string(common), "attacker\r\nforged-log-entry")
+
+	generic, err := (&accesslog.GenericCLFLogFormatter{}).Format(entry)
+	require.NoError(t, err)
+	require.Contains(t, string(generic), "attacker\r\nforged-log-entry")
+
+	jsonLog, err := (&logrus.JSONFormatter{}).Format(entry)
+	require.NoError(t, err)
+	var decoded map[string]any
+	require.NoError(t, json.Unmarshal(jsonLog, &decoded))
+	require.Equal(t, username, decoded[accesslog.ClientUsername])
+	require.NotContains(t, strings.TrimSuffix(string(jsonLog), "\n"), "\r")
+	require.NotContains(t, strings.TrimSuffix(string(jsonLog), "\n"), "\n")
 }
