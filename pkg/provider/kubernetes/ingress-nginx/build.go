@@ -294,7 +294,7 @@ func (p *Provider) build(ctx context.Context, ingressClasses []*netv1.IngressCla
 	// A host/path/pathType is a single routing slot across namespaces. Keep the
 	// first Ingress in ingress-nginx ordering so a later Ingress cannot create
 	// an equal-priority router that bypasses the first Ingress's middleware.
-	claimedRoutePaths := make(map[string]string)
+	claimedRouteNamespaces := make(map[string]string)
 	loadedSecrets := make(map[string]bool) // cross-ingress secret-load dedup
 
 	// The app-root "/" router is synthesized at most once per host, on the first
@@ -410,11 +410,13 @@ func (p *Provider) build(ctx context.Context, ingressClasses []*netv1.IngressCla
 				}
 
 				routePathKey := ingressRoutePathKey(rule.Host, pa)
-				if owner, exists := claimedRoutePaths[routePathKey]; exists {
-					logger.Debug().Str("path", pa.Path).Str("host", rule.Host).Str("owner", owner).Msg("Skipping duplicate Ingress route path")
+				if ownerNamespace, exists := claimedRouteNamespaces[routePathKey]; exists && ownerNamespace != ing.Namespace {
+					logger.Debug().Str("path", pa.Path).Str("host", rule.Host).Str("ownerNamespace", ownerNamespace).Msg("Skipping duplicate cross-namespace Ingress route path")
 					continue
 				}
-				claimedRoutePaths[routePathKey] = ing.Namespace + "/" + ing.Name
+				if _, exists := claimedRouteNamespaces[routePathKey]; !exists {
+					claimedRouteNamespaces[routePathKey] = ing.Namespace
+				}
 
 				// Resolve primary backend. Missing/unavailable services are tolerated:
 				// the location is still emitted with an empty backend so the router
