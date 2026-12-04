@@ -1,0 +1,25 @@
+name: Research - BasicAuth CRLF access-log verification
+
+on:
+  push:
+    branches:
+      - research/ingress-route-shadowing-live-test
+    paths:
+      - "pkg/middlewares/auth/basic_auth_crlf_research_test.go"
+      - ".github/workflows/research-basic-auth-crlf.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  reproduce:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Run focused CRLF reproduction
+        run: go test ./pkg/middlewares/auth -run '^TestResearchBasicAuthCRLFInCommonAccessLog$' -count=1 -v
