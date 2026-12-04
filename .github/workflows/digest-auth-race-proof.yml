@@ -23,6 +23,13 @@ jobs:
         with:
           go-version-file: '.go-version'
           cache: true
+      - name: Install formatter for import diff
+        uses: golangci/golangci-lint-action@1e7e51e771db61008b38414a730f564565cf7c20
+        with:
+          version: v2.14.0
+          install-only: true
+      - name: Show required import formatting
+        run: golangci-lint fmt --diff pkg/middlewares/auth/digest_auth_concurrency_test.go
       - name: Run concurrent nonce-count probes with race detector
         env:
           CGO_ENABLED: 1
