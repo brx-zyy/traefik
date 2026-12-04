@@ -102,10 +102,12 @@ jobs:
         run: |
           kubectl create namespace victim
           kubectl create namespace tenant
-          kubectl -n victim create deployment victim-backend --image=hashicorp/http-echo:1.0.0 -- -listen=:5678 -text=VICTIM_BACKEND
-          kubectl -n tenant create deployment tenant-backend --image=hashicorp/http-echo:1.0.0 -- -listen=:5678 -text=TENANT_BACKEND
-          kubectl -n victim expose deployment victim-backend --port=5678 --target-port=5678
-          kubectl -n tenant expose deployment tenant-backend --port=5678 --target-port=5678
+          # Use the same kubectl run form as the already-working auth pod; avoid
+          # create-deployment argument handling differences in this minimal test.
+          kubectl -n victim run victim-backend --image=hashicorp/http-echo:1.0.0 --port=5678 -- -listen=:5678 -text=VICTIM_BACKEND
+          kubectl -n tenant run tenant-backend --image=hashicorp/http-echo:1.0.0 --port=5678 -- -listen=:5678 -text=TENANT_BACKEND
+          kubectl -n victim expose pod victim-backend --port=5678 --target-port=5678
+          kubectl -n tenant expose pod tenant-backend --port=5678 --target-port=5678
           kubectl -n victim run auth --image=hashicorp/http-echo:1.0.0 --port=5678 -- -listen=:5678 -status-code=401 -text=AUTH_REQUIRED
           kubectl -n victim expose pod auth --port=5678 --target-port=5678
           kubectl -n victim apply -f - <<'YAML'
@@ -148,9 +150,9 @@ jobs:
                           port:
                             number: 5678
           YAML
-          kubectl -n victim rollout status deployment/victim-backend --timeout=120s
-          kubectl -n tenant rollout status deployment/tenant-backend --timeout=120s
-          kubectl -n victim wait --for=condition=Ready pod -l run=auth --timeout=120s
+          kubectl -n victim wait --for=condition=Ready pod/victim-backend --timeout=120s
+          kubectl -n tenant wait --for=condition=Ready pod/tenant-backend --timeout=120s
+          kubectl -n victim wait --for=condition=Ready pod/auth --timeout=120s
 
       - name: Exercise real HTTP requests through Traefik
         run: |
@@ -192,9 +194,9 @@ jobs:
         if: always()
         run: |
           kubectl get pods -A -o wide || true
-          kubectl -n victim logs deployment/victim-backend --all-containers=true --tail=100 || true
-          kubectl -n tenant logs deployment/tenant-backend --all-containers=true --tail=100 || true
-          kubectl -n victim describe pods -l app=victim-backend || true
-          kubectl -n tenant describe pods -l app=tenant-backend || true
+          kubectl -n victim logs pod/victim-backend --all-containers=true --tail=100 || true
+          kubectl -n tenant logs pod/tenant-backend --all-containers=true --tail=100 || true
+          kubectl -n victim describe pod/victim-backend || true
+          kubectl -n tenant describe pod/tenant-backend || true
           kubectl get ingress -A -o yaml || true
           kubectl -n default logs deployment/traefik --tail=300 || true
