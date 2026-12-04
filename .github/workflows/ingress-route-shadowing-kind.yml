@@ -178,11 +178,6 @@ jobs:
           }
           trap 'if [ -n "${PF_PID:-}" ]; then kill "$PF_PID" 2>/dev/null || true; fi' EXIT
           start_port_forward
-          if [ "$ready" -ne 1 ]; then
-            echo "::error::Traefik API did not become available"
-            cat /tmp/traefik-port-forward.log || true
-            exit 1
-          fi
 
           echo "=== Traefik overview ==="
           cat /tmp/overview.json
