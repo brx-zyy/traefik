@@ -192,5 +192,9 @@ jobs:
         if: always()
         run: |
           kubectl get pods -A -o wide || true
+          kubectl -n victim logs deployment/victim-backend --all-containers=true --tail=100 || true
+          kubectl -n tenant logs deployment/tenant-backend --all-containers=true --tail=100 || true
+          kubectl -n victim describe pods -l app=victim-backend || true
+          kubectl -n tenant describe pods -l app=tenant-backend || true
           kubectl get ingress -A -o yaml || true
           kubectl -n default logs deployment/traefik --tail=300 || true
