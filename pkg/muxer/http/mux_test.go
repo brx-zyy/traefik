@@ -472,6 +472,44 @@ func Test_addRoutePriority(t *testing.T) {
 			expected: "header2",
 		},
 		{
+			desc: "Same priority, same rule, same provider keeps first registered route",
+			path: "/my",
+			cases: []Case{
+				{
+					xFrom:        "header1",
+					rule:         "PathPrefix(`/my`)",
+					priority:     10,
+					providerName: "kubernetesingressnginx",
+				},
+				{
+					xFrom:        "header2",
+					rule:         "PathPrefix(`/my`)",
+					priority:     10,
+					providerName: "kubernetesingressnginx",
+				},
+			},
+			expected: "header1",
+		},
+		{
+			desc: "Same priority, same rule, same provider with reversed registration picks reversed route",
+			path: "/my",
+			cases: []Case{
+				{
+					xFrom:        "header2",
+					rule:         "PathPrefix(`/my`)",
+					priority:     10,
+					providerName: "kubernetesingressnginx",
+				},
+				{
+					xFrom:        "header1",
+					rule:         "PathPrefix(`/my`)",
+					priority:     10,
+					providerName: "kubernetesingressnginx",
+				},
+			},
+			expected: "header2",
+		},
+		{
 			desc: "Higher numeric priority wins regardless of provider",
 			path: "/my",
 			cases: []Case{
