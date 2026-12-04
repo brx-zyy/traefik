@@ -44,7 +44,6 @@ jobs:
 
       - name: Deploy Traefik with ingress-nginx provider
         run: |
-          kubectl create namespace traefik
           kubectl apply -f docs/content/reference/dynamic-configuration/kubernetes-ingress-nginx-rbac.yml
           kubectl -n default create serviceaccount traefik-ingress-nginx-controller
           kubectl apply -f - <<'YAML'
@@ -52,7 +51,7 @@ jobs:
           kind: Service
           metadata:
             name: traefik
-            namespace: traefik
+            namespace: default
           spec:
             selector:
               app: traefik
@@ -98,7 +97,7 @@ jobs:
           spec:
             controller: traefik.io/ingress-nginx
           YAML
-          kubectl -n traefik rollout status deployment/traefik --timeout=180s
+          kubectl -n default rollout status deployment/traefik --timeout=180s
 
       - name: Deploy isolated backends and competing Ingresses
         run: |
@@ -156,7 +155,7 @@ jobs:
 
       - name: Exercise real HTTP requests through Traefik
         run: |
-          kubectl -n traefik port-forward service/traefik 18080:80 > /tmp/traefik-port-forward.log 2>&1 &
+          kubectl -n default port-forward service/traefik 18080:80 > /tmp/traefik-port-forward.log 2>&1 &
           PF_PID=$!
           trap 'kill $PF_PID 2>/dev/null || true' EXIT
           for i in $(seq 1 60); do
@@ -192,4 +191,4 @@ jobs:
         run: |
           kubectl get pods -A -o wide || true
           kubectl get ingress -A -o yaml || true
-          kubectl -n traefik logs deployment/traefik --tail=300 || true
+          kubectl -n default logs deployment/traefik --tail=300 || true
