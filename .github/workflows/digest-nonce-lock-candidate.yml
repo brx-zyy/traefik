@@ -41,29 +41,11 @@ jobs:
           old_lock = '\tda.mutex.RLock()\n\tdefer da.mutex.RUnlock()\n'
           assert s.count(old_lock) == 1, "expected exactly one CheckAuth shared-lock prologue"
           s = s.replace(old_lock, "", 1)
-          old = '''\tclient, ok := da.clients[auth["nonce"]]
-          if !ok {
-          \treturn "", nil
-          }
-
-          lastSeenNc := client.nc
-          if lastSeenNc != 0 && !da.IgnoreNonceCount {
-          \tif nc == lastSeenNc {
-          \t\t// replay attack
-          \t\treturn "", nil
-          \t}
-          \tif nc < lastSeenNc {
-          \t\t// out of order pipelined requests, so let them know they are stale. The browser
-          \t\t// can then retry with the same credentials, without having to prompt the user
-          \t\t// again.
-          \t\tstale := "stale"
-          \t\treturn "", &stale
-          \t}
-          }
-          client.nc = nc
-          client.lastSeen = time.Now().UnixNano()
-          '''
-          new = '''\t// Make nonce-count validation and update atomic across concurrent requests.
+          import re
+          pattern = re.compile(r'\tclient, ok := da\.clients\[auth\["nonce"\]\].*?\tclient\.lastSeen = time\.Now\(\)\.UnixNano\(\)', re.S)
+          match = pattern.search(s)
+          assert match, "nonce state block not found"
+          replacement = """\t// Make nonce-count validation and update atomic across concurrent requests.
           da.mutex.Lock()
           client, ok := da.clients[auth["nonce"]]
           if !ok {
@@ -89,10 +71,8 @@ jobs:
           }
           client.nc = nc
           client.lastSeen = time.Now().UnixNano()
-          da.mutex.Unlock()
-          '''
-          assert old in s, "expected nonce validation block not found"
-          s = s.replace(old, new, 1)
+          da.mutex.Unlock()"""
+          s = s[:match.start()] + replacement + s[match.end():]
           p.write_text(s)
           PY
           go mod edit -replace="github.com/abbot/go-http-auth=$PATCHED"
