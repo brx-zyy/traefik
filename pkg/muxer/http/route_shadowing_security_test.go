@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/traefik/traefik/v3/pkg/middlewares/requestdecorator"
 )
 
 // TestEqualPriorityDuplicateRulesCanSelectEitherBackend reproduces the
@@ -43,7 +45,7 @@ func TestEqualPriorityDuplicateRulesCanSelectEitherBackend(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "http://victim.example/private", nil)
 		req.Host = "victim.example"
 		rec := httptest.NewRecorder()
-		mux.ServeHTTP(rec, req)
+		requestdecorator.New(nil).ServeHTTP(rec, req, mux.ServeHTTP)
 		seen[rec.Body.String()]++
 	}
 
