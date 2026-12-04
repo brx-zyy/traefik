@@ -19,7 +19,7 @@ import (
 // The Authorization header is valid HTTP because CR/LF are inside its Base64 payload.
 func TestResearchBasicAuthCRLFInCommonAccessLog(t *testing.T) {
 	const (
-		username = "attacker\r\n203.0.113.7 - forged [01/Jan/2000:00:00:00 +0000] \"GET /forged HTTP/1.1\" 200 1"
+		username = "attacker\r\n203.0.113.7 - forged [forged] \"GET /forged HTTP/1.1\" 200 1"
 		password = "test"
 	)
 	hash := string(goauth.MD5Crypt([]byte(password), []byte("H6uskkkW"), []byte("$apr1$")))
