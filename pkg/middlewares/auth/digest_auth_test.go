@@ -208,7 +208,7 @@ func TestDigestAuthConcurrentIdenticalReplay(t *testing.T) {
 	require.NotNil(t, parts)
 	header := dr.makeAuthorization(request, parts)
 
-	const workers = 64
+	const workers = 128
 	start := make(chan struct{})
 	errs := make(chan error, workers)
 	var wg sync.WaitGroup
