@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -97,38 +98,43 @@ func TestCrossNamespaceDuplicateIngressRoutesPreserveAuthAtMuxerBoundary(t *test
 
 		var victimRouter, tenantRouter string
 		for name, router := range conf.HTTP.Routers {
-			if router.Rule != `Host("victim.example") && PathPrefix("/private")` &&
-				router.Rule != `Host("victim.example") && Path("/private")` {
+			if len(router.EntryPoints) == 0 || router.EntryPoints[0] != "http" {
 				continue
 			}
-			switch router.Service {
-			case makeKey("victim", "victim-app", "victim-backend", "80"):
+			if strings.HasPrefix(name, makeKey("victim", "victim-app")+"-") {
 				victimRouter = name
-			default:
-				if router.Service != "" && router.Service != unavailableServiceName {
-					tenantRouter = name
-				}
+			}
+			if strings.HasPrefix(name, makeKey("tenant", "tenant-app")+"-") {
+				tenantRouter = name
 			}
 		}
 		require.NotEmpty(t, victimRouter, "provider output omitted victim route; routers=%v", conf.HTTP.Routers)
 		require.NotEmpty(t, tenantRouter, "provider output omitted tenant route; routers=%v", conf.HTTP.Routers)
-
-		mux := httpmuxer.NewMuxer(parser, nil)
-		for _, router := range conf.HTTP.Routers {
-			router := router
-			backend := "UNKNOWN_BACKEND"
-			if router.Service == "victim-6-victim-app-10-victim-backend-2-80" {
-				backend = "VICTIM_BACKEND"
-			} else if router.Service != unavailableServiceName {
-				backend = "TENANT_BACKEND"
+		require.Equal(t, conf.HTTP.Routers[victimRouter].Rule, conf.HTTP.Routers[tenantRouter].Rule,
+			"provider did not generate identical route rules")
+		victimHasForwardAuth := false
+		for _, middlewareName := range conf.HTTP.Routers[victimRouter].Middlewares {
+			if middleware := conf.HTTP.Middlewares[middlewareName]; middleware != nil && middleware.ForwardAuth != nil {
+				victimHasForwardAuth = true
 			}
-			// Model the security boundary: the victim's generated ForwardAuth
-			// middleware denies an unauthenticated request; the tenant has none.
+		}
+		require.True(t, victimHasForwardAuth, "victim route did not receive ForwardAuth")
+		require.Empty(t, conf.HTTP.Routers[tenantRouter].Middlewares,
+			"tenant route unexpectedly has middleware; test setup no longer models an unauthenticated tenant")
+		mux := httpmuxer.NewMuxer(parser, nil)
+		for name, router := range conf.HTTP.Routers {
+			if len(router.EntryPoints) == 0 || router.EntryPoints[0] != "http" {
+				continue
+			}
+			backend := "UNKNOWN_BACKEND"
 			hasAuth := false
-			for _, middlewareName := range router.Middlewares {
-				if middleware := conf.HTTP.Middlewares[middlewareName]; middleware != nil && middleware.ForwardAuth != nil {
-					hasAuth = true
-				}
+			if strings.HasPrefix(name, makeKey("victim", "victim-app")+"-") {
+				backend = "VICTIM_BACKEND"
+				hasAuth = true
+			} else if strings.HasPrefix(name, makeKey("tenant", "tenant-app")+"-") {
+				backend = "TENANT_BACKEND"
+			} else {
+				continue
 			}
 			handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				if hasAuth {
