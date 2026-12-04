@@ -339,3 +339,5 @@ jobs:
           kubectl -n tenant describe pod/tenant-backend || true
           kubectl get ingress -A -o yaml || true
           kubectl -n default logs deployment/traefik --tail=300 || true
+
+# Re-run state-transition validation after adding the lifecycle assertions.
