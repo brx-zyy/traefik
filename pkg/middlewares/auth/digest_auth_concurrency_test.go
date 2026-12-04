@@ -4,8 +4,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"sync"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -98,10 +98,10 @@ func TestDigestAuthConcurrentOutOfOrder(t *testing.T) {
 		acceptedNC := make(chan string, concurrent)
 		next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			header := r.Header.Get(authorization)
-			for _, field := range strings.Split(header, ",") {
+			for field := range strings.SplitSeq(header, ",") {
 				field = strings.TrimSpace(field)
-				if strings.HasPrefix(field, "nc=") {
-					acceptedNC <- strings.TrimPrefix(field, "nc=")
+				if value, ok := strings.CutPrefix(field, "nc="); ok {
+					acceptedNC <- value
 					break
 				}
 			}
