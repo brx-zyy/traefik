@@ -227,25 +227,13 @@ jobs:
           tenant=$(grep -c 'TENANT_BACKEND' /tmp/outcomes.txt || true)
           victim=$(grep -c 'VICTIM_BACKEND' /tmp/outcomes.txt || true)
           denied=$(grep -c '401 AUTH_REQUIRED' /tmp/outcomes.txt || true)
-          other=$(grep -vcE '^cycle=[0-9]+ (401 AUTH_REQUIRED|[0-9]{3} (TENANT_BACKEND|VICTIM_BACKEND))
-          
-      - name: Capture diagnostics
-        if: always()
-        run: |
-          kubectl get pods -A -o wide || true
-          kubectl -n victim logs pod/victim-backend --all-containers=true --tail=100 || true
-          kubectl -n tenant logs pod/tenant-backend --all-containers=true --tail=100 || true
-          kubectl -n victim describe pod/victim-backend || true
-          kubectl -n tenant describe pod/tenant-backend || true
-          kubectl get ingress -A -o yaml || true
-          kubectl -n default logs deployment/traefik --tail=300 || true
- /tmp/outcomes.txt || true)
+          other=$(grep -vcE '^cycle=[0-9]+ (401 AUTH_REQUIRED|[0-9]{3} (TENANT_BACKEND|VICTIM_BACKEND))$' /tmp/outcomes.txt || true)
           echo "HTTP_SUMMARY starts=12 requests=60 tenant_backend=$tenant victim_backend=$victim auth_denied=$denied other=$other"
           echo "=== Per-start outcomes ==="
           for cycle in $(seq 1 12); do
-            printf 'START_%s ' "$cycle"
+            printf 'START_%s_TENANT=' "$cycle"
             grep -c "^cycle=$cycle .*TENANT_BACKEND" /tmp/outcomes.txt || true
-            printf 'START_%s_AUTH_DENIED ' "$cycle"
+            printf 'START_%s_AUTH_DENIED=' "$cycle"
             grep -c "^cycle=$cycle 401 AUTH_REQUIRED$" /tmp/outcomes.txt || true
           done
           if [ "$tenant" -gt 0 ]; then
@@ -257,7 +245,7 @@ jobs:
             exit 1
           fi
           echo "RESULT: 12 fresh Traefik starts; all 60 unauthenticated requests were denied; tenant backend was never reached."
-          
+
       - name: Capture diagnostics
         if: always()
         run: |
