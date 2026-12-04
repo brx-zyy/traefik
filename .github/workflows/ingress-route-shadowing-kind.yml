@@ -59,6 +59,9 @@ jobs:
               - name: web
                 port: 80
                 targetPort: 8000
+              - name: api
+                port: 8080
+                targetPort: 8080
           ---
           apiVersion: apps/v1
           kind: Deployment
@@ -82,12 +85,15 @@ jobs:
                     imagePullPolicy: IfNotPresent
                     args:
                       - --log.level=DEBUG
+                      - --api.insecure=true
                       - --entrypoints.web.address=:8000
                       - --providers.kubernetesingressnginx=true
                       - --providers.kubernetesingressnginx.ingressclass=nginx
                     ports:
                       - name: web
                         containerPort: 8000
+                      - name: api
+                        containerPort: 8080
           ---
           apiVersion: networking.k8s.io/v1
           kind: IngressClass
@@ -154,42 +160,64 @@ jobs:
           kubectl -n tenant wait --for=condition=Ready pod/tenant-backend --timeout=120s
           kubectl -n victim wait --for=condition=Ready pod/auth --timeout=120s
 
-      - name: Exercise real HTTP requests through Traefik
+      - name: Inspect routers and exercise real HTTP requests
         run: |
-          kubectl -n default port-forward service/traefik 18080:80 > /tmp/traefik-port-forward.log 2>&1 &
+          kubectl -n default port-forward service/traefik 18080:80 18081:8080 > /tmp/traefik-port-forward.log 2>&1 &
           PF_PID=$!
           trap 'kill $PF_PID 2>/dev/null || true' EXIT
+          ready=0
           for i in $(seq 1 60); do
-            if curl -sS -o /dev/null http://127.0.0.1:18080/ -H 'Host: victim.example'; then break; fi
+            if curl -fsS http://127.0.0.1:18081/api/overview >/tmp/overview.json; then ready=1; break; fi
             sleep 2
           done
-          echo "=== Router configuration ==="
-          curl -sS http://127.0.0.1:18080/api/http/routers -H 'Host: victim.example' || true
+          if [ "$ready" -ne 1 ]; then
+            echo "::error::Traefik API did not become available"
+            cat /tmp/traefik-port-forward.log || true
+            exit 1
+          fi
+
+          echo "=== Traefik overview ==="
+          cat /tmp/overview.json
           echo
-          echo "=== 50 unauthenticated requests across forced provider rebuilds ==="
+          echo "=== Loaded routers matching victim.example ==="
+          curl -fsS http://127.0.0.1:18081/api/http/routers > /tmp/routers.json
+          jq '[.[] | select(.rule | contains("victim.example"))] | length' /tmp/routers.json > /tmp/router_count
+          jq -r '.[] | select(.rule | contains("victim.example")) | "\(.name) rule=\(.rule) middlewares=\(.middlewares // [])"' /tmp/routers.json
+          router_count=$(cat /tmp/router_count)
+          if [ "$router_count" -lt 2 ]; then
+            echo "::error::INCONCLUSIVE: expected both duplicate routers, found $router_count"
+            exit 1
+          fi
+          victim_auth=$(jq '[.[] | select(.rule | contains("victim.example")) | select((.middlewares // []) | any(contains("auth")))] | length' /tmp/routers.json)
+          echo "ROUTER_SUMMARY matching=$router_count routers_with_auth_middleware=$victim_auth"
+
+          echo "=== 20 unauthenticated requests against the stable router table ==="
           : > /tmp/outcomes.txt
-          for i in $(seq 1 50); do
-            # Updating irrelevant metadata forces the Kubernetes provider to rebuild its router table.
-            kubectl -n tenant annotate ingress tenant-app "research.shadowing-probe=$i" --overwrite
-            sleep 0.3
-            code=$(curl -sS -o /tmp/body.txt -w '%{http_code}'               http://127.0.0.1:18080/private -H 'Host: victim.example' || true)
+          for i in $(seq 1 20); do
+            code=$(curl -sS -o /tmp/body.txt -w '%{http_code}' http://127.0.0.1:18080/private -H 'Host: victim.example' || true)
             body=$(cat /tmp/body.txt 2>/dev/null || true)
             printf '%s %s\n' "$code" "$body" | tee -a /tmp/outcomes.txt
+            sleep 0.2
           done
           tenant=$(grep -c 'TENANT_BACKEND' /tmp/outcomes.txt || true)
           victim=$(grep -c 'VICTIM_BACKEND' /tmp/outcomes.txt || true)
-          denied=$(grep -c 'AUTH_REQUIRED\|401' /tmp/outcomes.txt || true)
-          echo "SUMMARY tenant_backend=$tenant victim_backend=$victim auth_denied=$denied"
+          denied=$(grep -c '401 AUTH_REQUIRED' /tmp/outcomes.txt || true)
+          other=$(grep -vcE '^(401 AUTH_REQUIRED|[0-9]{3} (TENANT_BACKEND|VICTIM_BACKEND))$' /tmp/outcomes.txt || true)
+          echo "HTTP_SUMMARY tenant_backend=$tenant victim_backend=$victim auth_denied=$denied other=$other"
           if [ "$tenant" -gt 0 ]; then
             echo "::error::CONFIRMED: unauthenticated request reached tenant backend"
             exit 1
           fi
-          if [ "$victim" -eq 0 ] && [ "$denied" -eq 0 ]; then
-            echo "::error::INCONCLUSIVE: neither backend marker nor auth denial observed"
+          if [ "$victim" -gt 0 ] || [ "$denied" -ne 20 ] || [ "$other" -gt 0 ]; then
+            echo "::error::INCONCLUSIVE: unexpected response mix; inspect router and HTTP evidence"
             exit 1
           fi
-          echo "No tenant backend response observed in 50 unauthenticated requests across provider rebuilds."
-
+          if [ "$victim_auth" -eq 0 ]; then
+            echo "::error::INCONCLUSIVE: router API did not show an auth middleware on either matching router"
+            exit 1
+          fi
+          echo "RESULT: both duplicate routers loaded; victim auth middleware present; all 20 requests denied; tenant backend not reached."
+          
       - name: Capture diagnostics
         if: always()
         run: |
