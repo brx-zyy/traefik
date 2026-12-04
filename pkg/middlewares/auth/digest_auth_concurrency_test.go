@@ -263,10 +263,14 @@ func TestDigestAuthConcurrentRollback(t *testing.T) {
 			t.Errorf("round %d: concurrent request failed: %v", round+1, requestErr)
 		}
 
-		close(acceptedHeaders)
+		// All concurrent handlers have returned, so the channel now contains
+		// exactly the accepted concurrent requests. Drain it without closing:
+		// the replay probe below may itself reach the handler and send one more
+		// record. Closing here would turn a successful replay into a handler panic.
 		var highestNC string
 		var highestHeader string
-		for acceptedRequest := range acceptedHeaders {
+		for pending := len(acceptedHeaders); pending > 0; pending-- {
+			acceptedRequest := <-acceptedHeaders
 			if acceptedRequest.nc > highestNC {
 				highestNC = acceptedRequest.nc
 				highestHeader = acceptedRequest.header
