@@ -167,7 +167,6 @@ func TestDigestAuthConcurrentOutOfOrder(t *testing.T) {
 	}
 }
 
-
 // TestDigestAuthConcurrentRollback checks whether concurrent nonce-count updates
 // can leave the server's stored count below a value it already accepted. It
 // first establishes nc=1, concurrently submits nc=2..65, then replays the
@@ -249,7 +248,6 @@ func TestDigestAuthConcurrentRollback(t *testing.T) {
 		var wg sync.WaitGroup
 		errs := make(chan error, concurrent)
 		for _, header := range headers {
-			header := header
 			wg.Go(func() {
 				<-start
 				if sendErr := send(header); sendErr != nil {
