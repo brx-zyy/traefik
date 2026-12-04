@@ -1,4 +1,4 @@
-package file
+package file_test
 
 import (
 	"context"
@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 	authmw "github.com/traefik/traefik/v3/pkg/middlewares/auth"
 	"github.com/traefik/traefik/v3/pkg/middlewares/accesslog"
+	fileprovider "github.com/traefik/traefik/v3/pkg/provider/file"
 )
 
 func TestResearchBasicAuthCRLFLoadedFromDynamicYAML(t *testing.T) {
@@ -29,7 +30,7 @@ func TestResearchBasicAuthCRLFLoadedFromDynamicYAML(t *testing.T) {
 	require.NoError(t, os.WriteFile(configPath, []byte(configYAML), 0o600))
 
 	// Exercise Traefik's actual File provider decoder, not a direct struct literal.
-	provider := &Provider{}
+	provider := &fileprovider.Provider{}
 	configuration, err := provider.DecodeConfiguration(configPath)
 	require.NoError(t, err)
 	require.NotNil(t, configuration.HTTP)
