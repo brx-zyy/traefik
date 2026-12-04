@@ -44,7 +44,7 @@ func TestResearchBasicAuthCRLFInCommonAccessLog(t *testing.T) {
 	raw, err := (&accesslog.CommonLogFormatter{}).Format(&logrus.Entry{Data: logrus.Fields(ld.Core)})
 	require.NoError(t, err)
 	out := string(raw)
-	t.Logf("RAW_CLF_BEGIN\\n%sRAW_CLF_END", out)
+	t.Logf("RAW_CLF_BEGIN\n%sRAW_CLF_END", out)
 	require.Contains(t, out, username)
-	require.True(t, strings.Contains(out, "\\n203.0.113.7 - forged"), "expected attacker-controlled CRLF to create a second raw log line")
+	require.True(t, strings.Contains(out, "\n203.0.113.7 - forged"), "expected attacker-controlled CRLF to create a second raw log line")
 }
