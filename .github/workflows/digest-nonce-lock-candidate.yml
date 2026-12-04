@@ -76,6 +76,7 @@ jobs:
           p.write_text(s)
           PY
           go mod edit -replace="github.com/abbot/go-http-auth=$PATCHED"
+          go mod tidy
           echo "Patched dependency source: $PATCHED"
           grep -n -A35 -B5 'Make nonce-count validation' "$PATCHED/digest.go"
 
