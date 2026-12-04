@@ -31,7 +31,7 @@ func TestResearchBasicAuthCRLFThroughHTTPServer(t *testing.T) {
 	authHandler, err := NewBasic(t.Context(), http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
 		rw.WriteHeader(http.StatusOK)
 		_, _ = rw.Write([]byte("ok"))
-	}), dynamic.BasicAuth{Users: []string{username + ":" + hash}}, "research")
+	}), dynamic.BasicAuth{Users: []string{"legitimate:" + hash}}, "research")
 	require.NoError(t, err)
 
 	logPath := filepath.Join(t.TempDir(), "access.log")
@@ -56,7 +56,7 @@ func TestResearchBasicAuthCRLFThroughHTTPServer(t *testing.T) {
 	require.NoError(t, err)
 	_, _ = response.Body.Read(make([]byte, 16))
 	require.NoError(t, response.Body.Close())
-	require.Equal(t, http.StatusOK, response.StatusCode)
+	require.Equal(t, http.StatusUnauthorized, response.StatusCode)
 
 	server.Close()
 	require.NoError(t, logHandler.Close())
