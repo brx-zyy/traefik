@@ -33,12 +33,12 @@ func TestEqualPriorityDuplicateRulesFollowRegistrationOrder(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			mux := NewMuxer(parser, nil)
-			for _, marker := range tc.order
+			for _, marker := range tc.order {
 				handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 					_, _ = fmt.Fprint(w, marker)
 				})
 				if err := mux.AddRoute(rule, "v3", 0, "kubernetesingressnginx", handler); err != nil {
-					t.Fatalf("add %s: %v", route, err)
+					t.Fatalf("add route %q: %v", marker, err)
 				}
 			}
 
