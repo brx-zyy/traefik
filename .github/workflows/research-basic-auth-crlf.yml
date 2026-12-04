@@ -23,8 +23,6 @@ jobs:
           go-version-file: go.mod
           cache: true
       - name: Run middleware-level CRLF reproduction
-        run: go test ./pkg/middlewares/auth -run '^TestResearchBasicAuthCRLFInCommonAccessLog
- -count=1 -v
+        run: go test ./pkg/middlewares/auth -run '^TestResearchBasicAuthCRLFInCommonAccessLog$' -count=1 -v
       - name: Run File-provider YAML CRLF reproduction
-        run: go test ./pkg/provider/file -run '^TestResearchBasicAuthCRLFLoadedFromDynamicYAML
- -count=1 -v
+        run: go test ./pkg/provider/file -run '^TestResearchBasicAuthCRLFLoadedFromDynamicYAML$' -count=1 -v
