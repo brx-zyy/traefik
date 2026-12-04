@@ -16,8 +16,39 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version: '1.25.x'
+          go-version: '1.27.x'
           cache: false
+      - name: Run actual Traefik DigestAuth middleware replay under race detector
+        shell: bash
+        run: |
+          set -uo pipefail
+          LOG="$RUNNER_TEMP/traefik-middleware-vulnerable.log"
+          set +e
+          go test -race -count=5 -v ./pkg/middlewares/auth -run '^TestDigestAuthConcurrentIdenticalReplay
+        shell: bash
+        run: |
+          set -uo pipefail
+          cd research/go-http-auth-dependency-repro
+          go mod tidy
+          LOG="$RUNNER_TEMP/digest-vulnerable-baseline.log"
+          set +e
+          go test -race -count=20 -v ./... 2>&1 | tee "$LOG"
+          TEST_RC=${PIPESTATUS[0]}
+          set -e
+          echo "GO_TEST_EXIT=$TEST_RC"
+          echo "REPLAY_ROUNDS=$(grep -c 'dependency-only identical-header replay:' "$LOG" || true)"
+          echo "DUPLICATE_ROUNDS=$(grep -Ec 'accepted=([2-9]|[1-9][0-9]+)' "$LOG" || true)"
+          echo "RACE_WARNINGS=$(grep -c 'WARNING: DATA RACE' "$LOG" || true)"
+          if [ "$TEST_RC" -eq 0 ] && ! grep -q 'WARNING: DATA RACE' "$LOG"; then
+            echo "::warning::No race detector finding in this run; inspect duplicate acceptance counts and repeat if necessary."
+          fi
+ 2>&1 | tee "$LOG"
+          TEST_RC=${PIPESTATUS[0]}
+          set -e
+          echo "MIDDLEWARE_TEST_EXIT=$TEST_RC"
+          echo "MIDDLEWARE_RACE_WARNINGS=$(grep -c 'WARNING: DATA RACE' "$LOG" || true)"
+          echo "MIDDLEWARE_REPLAY_ROUNDS=$(grep -c 'Traefik middleware identical-header replay:' "$LOG" || true)"
+
       - name: Run exact pinned vulnerable dependency under race detector
         shell: bash
         run: |
