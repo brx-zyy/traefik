@@ -75,7 +75,7 @@ jobs:
                 labels:
                   app: traefik
               spec:
-                serviceAccountName: default
+                serviceAccountName: traefik-ingress-nginx-controller
                 containers:
                   - name: traefik
                     image: traefik:route-shadowing-test
@@ -85,7 +85,6 @@ jobs:
                       - --entrypoints.web.address=:8000
                       - --providers.kubernetesingressnginx=true
                       - --providers.kubernetesingressnginx.ingressclass=nginx
-                      - --providers.kubernetesingressnginx.allowexternalnameservices=true
                     ports:
                       - name: web
                         containerPort: 8000
