@@ -83,7 +83,6 @@ func TestDigestAuthConcurrentReplay(t *testing.T) {
 	}
 }
 
-
 // TestDigestAuthConcurrentOutOfOrder sends distinct nonce-count values at the
 // same time. It records which values reach the protected handler so the race
 // detector run can reveal whether concurrent state updates admit stale counts.
