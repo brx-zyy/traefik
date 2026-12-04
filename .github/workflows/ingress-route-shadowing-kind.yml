@@ -1,0 +1,195 @@
+name: Ingress route-shadowing kind reproduction
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - research/ingress-route-shadowing-live-test
+    paths:
+      - '.github/workflows/ingress-route-shadowing-kind.yml'
+      - 'pkg/provider/kubernetes/ingress-nginx/**'
+      - 'pkg/muxer/http/**'
+      - 'pkg/server/**'
+      - 'go.mod'
+      - 'go.sum'
+      - 'Dockerfile'
+
+permissions:
+  contents: read
+
+jobs:
+  kind-reproduction:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Build Traefik binary and local image
+        run: |
+          touch webui/static/index.html
+          make binary-linux-amd64
+          docker build --build-arg TARGETPLATFORM=linux/amd64 -t traefik:route-shadowing-test .
+
+      - name: Create kind cluster
+        uses: helm/kind-action@v1.10.0
+        with:
+          cluster_name: route-shadowing
+
+      - name: Load local Traefik image
+        run: kind load docker-image traefik:route-shadowing-test --name route-shadowing
+
+      - name: Deploy Traefik with ingress-nginx provider
+        run: |
+          kubectl create namespace traefik
+          kubectl apply -f docs/content/reference/dynamic-configuration/kubernetes-ingress-nginx-rbac.yml
+          kubectl -n default create serviceaccount traefik-ingress-nginx-controller
+          kubectl apply -f - <<'YAML'
+          apiVersion: v1
+          kind: Service
+          metadata:
+            name: traefik
+            namespace: traefik
+          spec:
+            selector:
+              app: traefik
+            ports:
+              - name: web
+                port: 80
+                targetPort: 8000
+          ---
+          apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: traefik
+            namespace: traefik
+          spec:
+            replicas: 1
+            selector:
+              matchLabels:
+                app: traefik
+            template:
+              metadata:
+                labels:
+                  app: traefik
+              spec:
+                serviceAccountName: default
+                containers:
+                  - name: traefik
+                    image: traefik:route-shadowing-test
+                    imagePullPolicy: IfNotPresent
+                    args:
+                      - --log.level=DEBUG
+                      - --entrypoints.web.address=:8000
+                      - --providers.kubernetesingressnginx=true
+                      - --providers.kubernetesingressnginx.ingressclass=nginx
+                      - --providers.kubernetesingressnginx.allowexternalnameservices=true
+                    ports:
+                      - name: web
+                        containerPort: 8000
+          ---
+          apiVersion: networking.k8s.io/v1
+          kind: IngressClass
+          metadata:
+            name: nginx
+          spec:
+            controller: traefik.io/ingress-nginx
+          YAML
+          kubectl -n traefik rollout status deployment/traefik --timeout=180s
+
+      - name: Deploy isolated backends and competing Ingresses
+        run: |
+          kubectl create namespace victim
+          kubectl create namespace tenant
+          kubectl -n victim create deployment victim-backend --image=hashicorp/http-echo:1.0.0 --             -text=VICTIM_BACKEND
+          kubectl -n tenant create deployment tenant-backend --image=hashicorp/http-echo:1.0.0 --             -text=TENANT_BACKEND
+          kubectl -n victim expose deployment victim-backend --port=5678 --target-port=5678
+          kubectl -n tenant expose deployment tenant-backend --port=5678 --target-port=5678
+          kubectl -n victim run auth --image=hashicorp/http-echo:1.0.0 --port=5678 --             -listen=:5678 -status-code=401 -text=AUTH_REQUIRED
+          kubectl -n victim expose pod auth --port=5678 --target-port=5678
+          kubectl -n victim apply -f - <<'YAML'
+          apiVersion: networking.k8s.io/v1
+          kind: Ingress
+          metadata:
+            name: victim-app
+            annotations:
+              nginx.ingress.kubernetes.io/auth-url: http://auth.victim.svc.cluster.local:5678/check
+          spec:
+            ingressClassName: nginx
+            rules:
+              - host: victim.example
+                http:
+                  paths:
+                    - path: /private
+                      pathType: Prefix
+                      backend:
+                        service:
+                          name: victim-backend
+                          port:
+                            number: 5678
+          YAML
+          kubectl -n tenant apply -f - <<'YAML'
+          apiVersion: networking.k8s.io/v1
+          kind: Ingress
+          metadata:
+            name: tenant-app
+          spec:
+            ingressClassName: nginx
+            rules:
+              - host: victim.example
+                http:
+                  paths:
+                    - path: /private
+                      pathType: Prefix
+                      backend:
+                        service:
+                          name: tenant-backend
+                          port:
+                            number: 5678
+          YAML
+          kubectl -n victim rollout status deployment/victim-backend --timeout=120s
+          kubectl -n tenant rollout status deployment/tenant-backend --timeout=120s
+          kubectl -n victim wait --for=condition=Ready pod -l run=auth --timeout=120s
+
+      - name: Exercise real HTTP requests through Traefik
+        run: |
+          kubectl -n traefik port-forward service/traefik 18080:80 > /tmp/traefik-port-forward.log 2>&1 &
+          PF_PID=$!
+          trap 'kill $PF_PID 2>/dev/null || true' EXIT
+          for i in $(seq 1 60); do
+            if curl -sS -o /dev/null http://127.0.0.1:18080/ -H 'Host: victim.example'; then break; fi
+            sleep 2
+          done
+          echo "=== Router configuration ==="
+          curl -sS http://127.0.0.1:18080/api/http/routers -H 'Host: victim.example' || true
+          echo
+          echo "=== 100 unauthenticated requests ==="
+          : > /tmp/outcomes.txt
+          for i in $(seq 1 100); do
+            code=$(curl -sS -o /tmp/body.txt -w '%{http_code}'               http://127.0.0.1:18080/private -H 'Host: victim.example' || true)
+            body=$(cat /tmp/body.txt 2>/dev/null || true)
+            printf '%s %s\n' "$code" "$body" | tee -a /tmp/outcomes.txt
+          done
+          tenant=$(grep -c 'TENANT_BACKEND' /tmp/outcomes.txt || true)
+          victim=$(grep -c 'VICTIM_BACKEND' /tmp/outcomes.txt || true)
+          denied=$(grep -c 'AUTH_REQUIRED\|401' /tmp/outcomes.txt || true)
+          echo "SUMMARY tenant_backend=$tenant victim_backend=$victim auth_denied=$denied"
+          if [ "$tenant" -gt 0 ]; then
+            echo "::error::CONFIRMED: unauthenticated request reached tenant backend"
+            exit 1
+          fi
+          if [ "$victim" -eq 0 ] && [ "$denied" -eq 0 ]; then
+            echo "::error::INCONCLUSIVE: neither backend marker nor auth denial observed"
+            exit 1
+          fi
+          echo "No tenant backend response observed in 100 unauthenticated requests."
+
+      - name: Capture diagnostics
+        if: always()
+        run: |
+          kubectl get pods -A -o wide || true
+          kubectl get ingress -A -o yaml || true
+          kubectl -n traefik logs deployment/traefik --tail=300 || true
