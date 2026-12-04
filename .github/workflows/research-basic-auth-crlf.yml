@@ -7,6 +7,7 @@ on:
     paths:
       - "pkg/middlewares/auth/basic_auth_crlf_research_test.go"
       - "pkg/provider/file/basic_auth_crlf_research_test.go"
+      - "pkg/middlewares/auth/basic_auth_crlf_http_research_test.go"
       - ".github/workflows/research-basic-auth-crlf.yml"
   workflow_dispatch:
 
@@ -25,4 +26,8 @@ jobs:
       - name: Run middleware-level CRLF reproduction
         run: go test ./pkg/middlewares/auth -run '^TestResearchBasicAuthCRLFInCommonAccessLog$' -count=1 -v
       - name: Run File-provider YAML CRLF reproduction
-        run: go test ./pkg/provider/file -run '^TestResearchBasicAuthCRLFLoadedFromDynamicYAML$' -count=1 -v
+        run: go test ./pkg/provider/file -run '^TestResearchBasicAuthCRLFLoadedFromDynamicYAML
+ -count=1 -v
+      - name: Run real HTTP server CRLF access-log reproduction
+        run: go test ./pkg/middlewares/auth -run '^TestResearchBasicAuthCRLFThroughHTTPServer
+ -count=1 -v
