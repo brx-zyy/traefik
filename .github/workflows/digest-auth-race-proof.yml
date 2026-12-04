@@ -50,7 +50,7 @@ jobs:
             && [ "$replay_rounds" -eq "$total_rounds" ] \
             && [ "$out_of_order_rounds" -eq "$total_rounds" ] \
             && [ "$rollback_rounds" -eq "$total_rounds" ] \
-            && ! grep -Eq 'request failed:|identical nonce-count=1 replay requests accepted=' /tmp/digest-auth-race.log; then
+            && ! grep -Eq 'request failed:|identical nonce-count=1 replay requests accepted=|no concurrent nonce-count request|baseline request (failed|status=)|replay probe failed:|unexpected (concurrent |replay )?response status|did not reach the protected handler' /tmp/digest-auth-race.log; then
             echo "PASS: race reproduced; replay, out-of-order, and post-race rollback probes completed for all $total_rounds rounds."
           else
             echo "FAIL: race evidence or probe completion checks were not satisfied."
