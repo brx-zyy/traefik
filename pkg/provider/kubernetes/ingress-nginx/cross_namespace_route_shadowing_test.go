@@ -109,9 +109,7 @@ func TestCrossNamespaceDuplicateIngressRoutesPreserveAuthAtMuxerBoundary(t *test
 			}
 		}
 		require.NotEmpty(t, victimRouter, "provider output omitted victim route; routers=%v", conf.HTTP.Routers)
-		require.NotEmpty(t, tenantRouter, "provider output omitted tenant route; routers=%v", conf.HTTP.Routers)
-		require.Equal(t, conf.HTTP.Routers[victimRouter].Rule, conf.HTTP.Routers[tenantRouter].Rule,
-			"provider did not generate identical route rules")
+		require.Empty(t, tenantRouter, "later cross-namespace duplicate route must not shadow the first Ingress; routers=%v", conf.HTTP.Routers)
 		victimHasForwardAuth := false
 		for _, middlewareName := range conf.HTTP.Routers[victimRouter].Middlewares {
 			if middleware := conf.HTTP.Middlewares[middlewareName]; middleware != nil && ((middleware.ForwardAuth != nil) || (middleware.Snippet != nil && middleware.Snippet.Auth != nil)) {
@@ -119,13 +117,6 @@ func TestCrossNamespaceDuplicateIngressRoutesPreserveAuthAtMuxerBoundary(t *test
 			}
 		}
 		require.True(t, victimHasForwardAuth, "victim route did not receive auth-url middleware")
-		tenantHasForwardAuth := false
-		for _, middlewareName := range conf.HTTP.Routers[tenantRouter].Middlewares {
-			if middleware := conf.HTTP.Middlewares[middlewareName]; middleware != nil && middleware.ForwardAuth != nil {
-				tenantHasForwardAuth = true
-			}
-		}
-		require.False(t, tenantHasForwardAuth, "tenant route unexpectedly has auth-url middleware")
 		mux := httpmuxer.NewMuxer(parser, nil)
 		for name, router := range conf.HTTP.Routers {
 			if len(router.EntryPoints) == 0 || router.EntryPoints[0] != "http" {
