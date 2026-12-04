@@ -1,0 +1,1 @@
+Marker commit to execute the unmodified pinned go-http-auth replay reproducer on GitHub Actions.
