@@ -1,6 +1,12 @@
 name: Digest dependency-only reproducer
 
 on:
+  push:
+    branches:
+      - 'research/digest-dependency-repro-clean'
+    paths:
+      - 'research/go-http-auth-dependency-repro/**'
+      - '.github/workflows/digest-dependency-repro.yml'
   pull_request:
     branches:
       - '*'
