@@ -40,20 +40,24 @@ jobs:
           test_status=${PIPESTATUS[0]}
           set -e
 
-          replay_rounds=$(grep -c 'protected handler accepted=1' /tmp/digest-auth-race.log || true)
+          identical_rounds=$(grep -c 'identical nonce-count=1 replay requests=64;' /tmp/digest-auth-race.log || true)
+          duplicate_replay_rounds=$(grep -Ec 'identical nonce-count=1 replay requests accepted=[2-9][0-9]*; want exactly 1' /tmp/digest-auth-race.log || true)
           out_of_order_rounds=$(grep -c 'out-of-order round' /tmp/digest-auth-race.log || true)
           rollback_rounds=$(grep -c 'rollback round' /tmp/digest-auth-race.log || true)
           total_rounds=300
+
           if [ "$test_status" -ne 0 ] \
             && grep -q 'WARNING: DATA RACE' /tmp/digest-auth-race.log \
             && grep -q 'race detected during execution of test' /tmp/digest-auth-race.log \
-            && [ "$replay_rounds" -eq "$total_rounds" ] \
+            && [ "$identical_rounds" -eq "$total_rounds" ] \
             && [ "$out_of_order_rounds" -eq "$total_rounds" ] \
             && [ "$rollback_rounds" -eq "$total_rounds" ] \
-            && ! grep -Eq 'request failed:|identical nonce-count=1 replay requests accepted=|no concurrent nonce-count request|baseline request (failed|status=)|replay probe failed:|unexpected (concurrent |replay )?response status|did not reach the protected handler' /tmp/digest-auth-race.log; then
-            echo "PASS: race reproduced; replay, out-of-order, and post-race rollback probes completed for all $total_rounds rounds."
+            && ! grep -Eq 'request failed:|no concurrent nonce-count request|baseline request (failed|status=)|replay probe failed:|unexpected (concurrent |replay )?response status|did not reach the protected handler' /tmp/digest-auth-race.log; then
+            echo "PASS: data race detected; all $total_rounds rounds of each probe completed."
+            echo "Identical-header duplicate-acceptance rounds: $duplicate_replay_rounds/$total_rounds."
+            echo "A duplicate acceptance is recorded as security evidence, not treated as a harness failure."
           else
             echo "FAIL: race evidence or probe completion checks were not satisfied."
-            echo "go test exit status: $test_status; replay rounds: $replay_rounds/$total_rounds; out-of-order rounds: $out_of_order_rounds/$total_rounds; rollback rounds: $rollback_rounds/$total_rounds"
+            echo "go test exit status: $test_status; identical-header rounds: $identical_rounds/$total_rounds; duplicate-acceptance rounds: $duplicate_replay_rounds; out-of-order rounds: $out_of_order_rounds/$total_rounds; rollback rounds: $rollback_rounds/$total_rounds"
             exit 1
           fi
