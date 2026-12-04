@@ -164,9 +164,12 @@ jobs:
           echo "=== Router configuration ==="
           curl -sS http://127.0.0.1:18080/api/http/routers -H 'Host: victim.example' || true
           echo
-          echo "=== 100 unauthenticated requests ==="
+          echo "=== 50 unauthenticated requests across forced provider rebuilds ==="
           : > /tmp/outcomes.txt
-          for i in $(seq 1 100); do
+          for i in $(seq 1 50); do
+            # Updating irrelevant metadata forces the Kubernetes provider to rebuild its router table.
+            kubectl -n tenant annotate ingress tenant-app "research.shadowing-probe=$i" --overwrite
+            sleep 0.3
             code=$(curl -sS -o /tmp/body.txt -w '%{http_code}'               http://127.0.0.1:18080/private -H 'Host: victim.example' || true)
             body=$(cat /tmp/body.txt 2>/dev/null || true)
             printf '%s %s\n' "$code" "$body" | tee -a /tmp/outcomes.txt
@@ -183,7 +186,7 @@ jobs:
             echo "::error::INCONCLUSIVE: neither backend marker nor auth denial observed"
             exit 1
           fi
-          echo "No tenant backend response observed in 100 unauthenticated requests."
+          echo "No tenant backend response observed in 50 unauthenticated requests across provider rebuilds."
 
       - name: Capture diagnostics
         if: always()
