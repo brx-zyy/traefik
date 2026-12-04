@@ -65,6 +65,9 @@ func TestResearchBasicAuthCRLFThroughHTTPServer(t *testing.T) {
 	require.NoError(t, err)
 	output := string(raw)
 	t.Logf("HTTP_SERVER_RAW_ACCESS_LOG_BEGIN\n%sHTTP_SERVER_RAW_ACCESS_LOG_END", output)
-	require.Contains(t, output, "attacker\n203.0.113.7 - forged")
-	require.True(t, strings.Contains(output, "\n203.0.113.7 - forged"), "expected CRLF username to create a second physical access-log line")
+
+	// Normalize line endings for the assertion; preserve and print the raw bytes above.
+	normalized := strings.ReplaceAll(output, "\r\n", "\n")
+	require.Contains(t, normalized, "attacker\n203.0.113.7 - forged")
+	require.Contains(t, normalized, "\n203.0.113.7 - forged", "expected CRLF username to create a second physical access-log line")
 }
