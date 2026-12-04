@@ -73,6 +73,10 @@ func TestDigestAuthConcurrentReplay(t *testing.T) {
 		for requestErr := range errs {
 			t.Errorf("round %d: request failed: %v", round, requestErr)
 		}
+		if got := accepted.Load(); got != 1 {
+			t.Errorf("round %d: identical nonce-count=1 replay requests accepted=%d; want exactly 1",
+				round+1, got)
+		}
 		t.Logf("round %d: identical nonce-count=1 replay requests=%d; protected handler accepted=%d",
 			round+1, concurrent, accepted.Load())
 	}
