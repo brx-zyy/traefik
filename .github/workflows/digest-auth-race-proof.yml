@@ -29,7 +29,26 @@ jobs:
         shell: bash
         run: |
           set +e
-          go test -race -v -count=5 -run '^TestDigestAuthConcurrentReplay$' ./pkg/middlewares/auth 2>&1 | tee /tmp/digest-auth-race.log
+          go test -race -v -count=5 -run '^TestDigestAuthConcurrent(Replay|OutOfOrder) 2>&1 | tee /tmp/digest-auth-race.log
+          test_status=${PIPESTATUS[0]}
+          set -e
+
+          accepted_rounds=$(grep -c 'protected handler accepted=1' /tmp/digest-auth-race.log || true)
+          out_of_order_rounds=$(grep -c 'out-of-order round' /tmp/digest-auth-race.log || true)
+          total_rounds=60
+          if [ "$test_status" -ne 0 ] \
+            && grep -q 'WARNING: DATA RACE' /tmp/digest-auth-race.log \
+            && grep -q 'race detected during execution of test' /tmp/digest-auth-race.log \
+            && [ "$accepted_rounds" -eq "$total_rounds" ] \
+            && [ "$out_of_order_rounds" -eq "$total_rounds" ] \
+            && ! grep -Eq 'request failed:|identical nonce-count=1 replay requests accepted=' /tmp/digest-auth-race.log; then
+            echo "PASS: expected dependency data race reproduced; replay and out-of-order probes completed for all $total_rounds rounds."
+          else
+            echo "FAIL: expected race evidence and clean replay assertions were not both observed."
+            echo "go test exit status: $test_status; replay rounds: $accepted_rounds/$total_rounds; out-of-order rounds: $out_of_order_rounds/$total_rounds"
+            exit 1
+          fi
+ ./pkg/middlewares/auth 2>&1 | tee /tmp/digest-auth-race.log
           test_status=${PIPESTATUS[0]}
           set -e
 
