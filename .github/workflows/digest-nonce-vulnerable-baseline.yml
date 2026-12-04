@@ -45,14 +45,14 @@ jobs:
           source = pathlib.Path(sys.argv[1])
           s = source.read_text()
           anchor = "type digestClient struct {"
-          hook = "// DigestAuthAfterNonceRead is injected only by the research CI reproducer.\nvar DigestAuthAfterNonceRead func()\n\n"
+          hook = "// DigestAuthAfterNonceRead is injected only by the research CI reproducer.\\nvar DigestAuthAfterNonceRead func()\\n\\n"
           assert s.count(anchor) == 1
           s = s.replace(anchor, hook + anchor, 1)
-          anchor2 = "\tlastSeenNc := client.nc\n"
+          anchor2 = "\\tlastSeenNc := client.nc\\n"
           assert s.count(anchor2) == 1
-          s = s.replace(anchor2, anchor2 + "\tif DigestAuthAfterNonceRead != nil { DigestAuthAfterNonceRead() }\n", 1)
+          s = s.replace(anchor2, anchor2 + "\\tif DigestAuthAfterNonceRead != nil { DigestAuthAfterNonceRead() }\\n", 1)
           source.write_text(s)
-          test = r'''package auth
+          test = """package auth
           import (
             "fmt"
             "net/http"
@@ -74,41 +74,25 @@ jobs:
             const nc, cnonce, qop = "00000001", "fixed-cnonce", "auth"
             ha2 := H("GET:" + uri)
             response := H(ha1 + ":" + params["nonce"] + ":" + nc + ":" + cnonce + ":" + qop + ":" + ha2)
-            header := fmt.Sprintf(`Digest username="%s", realm="%s", nonce="%s", uri="%s", algorithm=MD5, response="%s", opaque="%s", qop=auth, nc=%s, cnonce="%s"`, user, realm, params["nonce"], uri, response, params["opaque"], nc, cnonce)
-            req := func() *http.Request { r := httptest.NewRequest(http.MethodGet, "http://example.test"+uri, nil); r.Header.Set("Authorization", header); return r }
+            header := fmt.Sprintf("Digest username=\\\"%s\\\", realm=\\\"%s\\\", nonce=\\\"%s\\\", uri=\\\"%s\\\", algorithm=MD5, response=\\\"%s\\\", opaque=\\\"%s\\\", qop=auth, nc=%s, cnonce=\\\"%s\\\"", user, realm, params["nonce"], uri, response, params["opaque"], nc, cnonce)
+            makeReq := func() *http.Request { r := httptest.NewRequest(http.MethodGet, "http://example.test"+uri, nil); r.Header.Set("Authorization", header); return r }
             bothRead := make(chan struct{})
             var arrived atomic.Int32
             DigestAuthAfterNonceRead = func() { if arrived.Add(1) == 2 { close(bothRead) }; <-bothRead }
             defer func(){ DigestAuthAfterNonceRead = nil }()
             var accepted atomic.Int32
             var wg sync.WaitGroup
-            for i:=0; i<2; i++ { wg.Add(1); go func(){ defer wg.Done(); name,_:=da.CheckAuth(req()); if name!="" { accepted.Add(1) } }() }
+            for i:=0; i<2; i++ { wg.Add(1); go func(){ defer wg.Done(); name,_:=da.CheckAuth(makeReq()); if name!="" { accepted.Add(1) } }() }
             wg.Wait()
             got:=accepted.Load()
             t.Logf("deterministic exact-header replay: concurrent=2 accepted=%d", got)
             if got != 2 { t.Fatalf("expected both requests to pass after synchronized stale-state read; got %d", got) }
           }
-          '''
+          """
           pathlib.Path(sys.argv[2]).write_text(test)
           PY
           cd "$DEP_DIR"
-          go test -count=1 -v -run '^TestDeterministicConcurrentNonceReplay        shell: bash
-        run: |
-          set -uo pipefail
-          cd research/go-http-auth-dependency-repro
-          go mod tidy
-          LOG="$RUNNER_TEMP/digest-vulnerable-baseline.log"
-          set +e
-          go test -race -count=20 -v ./... 2>&1 | tee "$LOG"
-          TEST_RC=${PIPESTATUS[0]}
-          set -e
-          echo "DEPENDENCY_TEST_EXIT=$TEST_RC"
-          echo "DEPENDENCY_RACE_WARNINGS=$(grep -c 'WARNING: DATA RACE' "$LOG" || true)"
-          echo "DEPENDENCY_REPLAY_ROUNDS=$(grep -c 'dependency-only identical-header replay:' "$LOG" || true)"
-          if [ "$TEST_RC" -ne 0 ] && ! grep -q 'WARNING: DATA RACE' "$LOG"; then
-            exit "$TEST_RC"
-          fi
-
+          go test -count=1 -v -run '^TestDeterministicConcurrentNonceReplay$'
       - name: Run isolated dependency reproducer under race detector
         shell: bash
         run: |
