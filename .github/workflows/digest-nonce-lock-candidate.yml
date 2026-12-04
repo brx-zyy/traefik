@@ -22,7 +22,7 @@ jobs:
           go-version: '1.25.x'
           cache: false
 
-      - name: Apply candidate patch to exact dependency revision
+      - name: Apply candidate lock fix to exact dependency revision
         shell: bash
         run: |
           set -euo pipefail
@@ -34,12 +34,70 @@ jobs:
           PATCHED="$RUNNER_TEMP/go-http-auth-patched"
           cp -a "$DEP_DIR" "$PATCHED"
           chmod -R u+w "$PATCHED"
-          cd "$PATCHED"
-          patch --batch --forward -p1 < "$REPRO/patches/exclusive-nonce-state-lock.patch"
-          cd "$REPRO"
+          python3 - "$PATCHED/digest.go" <<'PY'
+          import pathlib, sys
+          p = pathlib.Path(sys.argv[1])
+          s = p.read_text()
+          old_lock = '\tda.mutex.RLock()\n\tdefer da.mutex.RUnlock()\n'
+          assert s.count(old_lock) == 1, "expected exactly one CheckAuth shared-lock prologue"
+          s = s.replace(old_lock, "", 1)
+          old = '''\tclient, ok := da.clients[auth["nonce"]]
+          if !ok {
+          \treturn "", nil
+          }
+
+          lastSeenNc := client.nc
+          if lastSeenNc != 0 && !da.IgnoreNonceCount {
+          \tif nc == lastSeenNc {
+          \t\t// replay attack
+          \t\treturn "", nil
+          \t}
+          \tif nc < lastSeenNc {
+          \t\t// out of order pipelined requests, so let them know they are stale. The browser
+          \t\t// can then retry with the same credentials, without having to prompt the user
+          \t\t// again.
+          \t\tstale := "stale"
+          \t\treturn "", &stale
+          \t}
+          }
+          client.nc = nc
+          client.lastSeen = time.Now().UnixNano()
+          '''
+          new = '''\t// Make nonce-count validation and update atomic across concurrent requests.
+          da.mutex.Lock()
+          client, ok := da.clients[auth["nonce"]]
+          if !ok {
+          \tda.mutex.Unlock()
+          \treturn "", nil
+          }
+
+          lastSeenNc := client.nc
+          if lastSeenNc != 0 && !da.IgnoreNonceCount {
+          \tif nc == lastSeenNc {
+          \t\t// replay attack
+          \t\tda.mutex.Unlock()
+          \t\treturn "", nil
+          \t}
+          \tif nc < lastSeenNc {
+          \t\t// out of order pipelined requests, so let them know they are stale. The browser
+          \t\t// can then retry with the same credentials, without having to prompt the user
+          \t\t// again.
+          \t\tstale := "stale"
+          \t\tda.mutex.Unlock()
+          \t\treturn "", &stale
+          \t}
+          }
+          client.nc = nc
+          client.lastSeen = time.Now().UnixNano()
+          da.mutex.Unlock()
+          '''
+          assert old in s, "expected nonce validation block not found"
+          s = s.replace(old, new, 1)
+          p.write_text(s)
+          PY
           go mod edit -replace="github.com/abbot/go-http-auth=$PATCHED"
           echo "Patched dependency source: $PATCHED"
-          git -C "$PATCHED" diff -- digest.go || true
+          grep -n -A35 -B5 'Make nonce-count validation' "$PATCHED/digest.go"
 
       - name: Run repeated replay test with race detector
         shell: bash
