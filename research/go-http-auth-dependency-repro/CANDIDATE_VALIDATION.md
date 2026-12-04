@@ -1,0 +1,1 @@
+Candidate validation trigger. The workflow applies the exclusive nonce-state lock patch to the exact pinned dependency and runs the replay reproducer under the Go race detector.
