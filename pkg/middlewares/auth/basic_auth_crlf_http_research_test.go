@@ -1,0 +1,69 @@
+package auth
+
+import (
+	"context"
+	"encoding/base64"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+	"github.com/traefik/traefik/v3/pkg/config/dynamic"
+	"github.com/traefik/traefik/v3/pkg/middlewares/accesslog"
+	"github.com/traefik/traefik/v3/pkg/middlewares/capture"
+	"github.com/traefik/traefik/v3/pkg/middlewares/observability"
+	otypes "github.com/traefik/traefik/v3/pkg/observability/types"
+)
+
+// This test sends a real HTTP request over a loopback TCP listener through
+// Traefik's access-log, capture, and BasicAuth middleware handlers.
+func TestResearchBasicAuthCRLFThroughHTTPServer(t *testing.T) {
+	const (
+		username = "attacker\r\n203.0.113.7 - forged [forged] \"GET /forged HTTP/1.1\" 200 1"
+		password = "test"
+	)
+
+	hash := string(goauth.MD5Crypt([]byte(password), []byte("H6uskkkW"), []byte("$apr1$")))
+	authHandler, err := NewBasic(t.Context(), http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
+		rw.WriteHeader(http.StatusOK)
+		_, _ = rw.Write([]byte("ok"))
+	}), dynamic.BasicAuth{Users: []string{username + ":" + hash}}, "research")
+	require.NoError(t, err)
+
+	logPath := filepath.Join(t.TempDir(), "access.log")
+	logConfig := &otypes.AccessLog{FilePath: logPath, Format: accesslog.CommonFormat, Fields: &otypes.AccessLogFields{}}
+	logConfig.Fields.SetDefaults()
+	logHandler, err := accesslog.NewHandler(context.Background(), logConfig)
+	require.NoError(t, err)
+
+	accessLogHandler, err := logHandler.AliceConstructor()(authHandler)
+	require.NoError(t, err)
+	capturedHandler, err := capture.Wrap(accessLogHandler)
+	require.NoError(t, err)
+	handler := observability.WithObservabilityHandler(capturedHandler, observability.Observability{AccessLogsEnabled: true})
+
+	server := httptest.NewServer(handler)
+	defer server.Close()
+
+	req, err := http.NewRequest(http.MethodGet, server.URL+"/", nil)
+	require.NoError(t, err)
+	req.Header.Set("Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte(username+":"+password)))
+	response, err := server.Client().Do(req)
+	require.NoError(t, err)
+	_, _ = response.Body.Read(make([]byte, 16))
+	require.NoError(t, response.Body.Close())
+	require.Equal(t, http.StatusOK, response.StatusCode)
+
+	server.Close()
+	require.NoError(t, logHandler.Close())
+
+	raw, err := os.ReadFile(logPath)
+	require.NoError(t, err)
+	output := string(raw)
+	t.Logf("HTTP_SERVER_RAW_ACCESS_LOG_BEGIN\n%sHTTP_SERVER_RAW_ACCESS_LOG_END", output)
+	require.Contains(t, output, "attacker\n203.0.113.7 - forged")
+	require.True(t, strings.Contains(output, "\n203.0.113.7 - forged"), "expected CRLF username to create a second physical access-log line")
+}
