@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	goauth "github.com/abbot/go-http-auth"
 	"github.com/stretchr/testify/require"
 	"github.com/traefik/traefik/v3/pkg/config/dynamic"
 	"github.com/traefik/traefik/v3/pkg/middlewares/accesslog"
