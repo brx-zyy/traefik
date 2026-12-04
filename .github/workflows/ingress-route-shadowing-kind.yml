@@ -94,7 +94,7 @@ jobs:
           metadata:
             name: nginx
           spec:
-            controller: traefik.io/ingress-nginx
+            controller: k8s.io/ingress-nginx
           YAML
           kubectl -n default rollout status deployment/traefik --timeout=180s
 
@@ -102,16 +102,6 @@ jobs:
         run: |
           kubectl create namespace victim
           kubectl create namespace tenant
-          # The provider filters Ingress objects through their IngressClass.
-          # Define the nginx class with the configured controller identity.
-          kubectl apply -f - <<'YAML'
-          apiVersion: networking.k8s.io/v1
-          kind: IngressClass
-          metadata:
-            name: nginx
-          spec:
-            controller: k8s.io/ingress-nginx
-          YAML
           # Use the same kubectl run form as the already-working auth pod; avoid
           # create-deployment argument handling differences in this minimal test.
           kubectl -n victim run victim-backend --image=hashicorp/http-echo:1.0.0 --port=5678 -- -listen=:5678 -text=VICTIM_BACKEND
