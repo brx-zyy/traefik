@@ -29,3 +29,5 @@ jobs:
         run: go test ./pkg/provider/file -run '^TestResearchBasicAuthCRLFLoadedFromDynamicYAML$' -count=1 -v
       - name: Run real HTTP server CRLF access-log reproduction
         run: go test ./pkg/middlewares/auth -run '^TestResearchBasicAuthCRLFThroughHTTPServer$' -count=1 -v
+      - name: Compare Common, Generic CLF, and JSON escaping
+        run: go test ./pkg/middlewares/auth -run '^TestResearchAccessLogFormatCRLFBehavior$' -count=1 -v
