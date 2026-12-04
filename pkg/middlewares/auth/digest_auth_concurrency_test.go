@@ -23,7 +23,7 @@ func TestDigestAuthConcurrentReplay(t *testing.T) {
 		concurrent = 64
 	)
 
-	for round := 0; round < rounds; round++ {
+	for round := range rounds {
 		var accepted atomic.Int64
 		next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			accepted.Add(1)
@@ -51,10 +51,8 @@ func TestDigestAuthConcurrentReplay(t *testing.T) {
 		start := make(chan struct{})
 		var wg sync.WaitGroup
 		errs := make(chan error, concurrent)
-		for i := 0; i < concurrent; i++ {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+		for range concurrent {
+			wg.Go(func() {
 				<-start
 				replay := testhelpers.MustNewRequest(http.MethodGet, server.URL+"/protected", nil)
 				replay.Header.Set(authorization, header)
@@ -65,7 +63,7 @@ func TestDigestAuthConcurrentReplay(t *testing.T) {
 				}
 				_, _ = io.Copy(io.Discard, resp.Body)
 				_ = resp.Body.Close()
-			}()
+			})
 		}
 		close(start)
 		wg.Wait()
