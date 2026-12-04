@@ -114,18 +114,18 @@ func TestCrossNamespaceDuplicateIngressRoutesPreserveAuthAtMuxerBoundary(t *test
 			"provider did not generate identical route rules")
 		victimHasForwardAuth := false
 		for _, middlewareName := range conf.HTTP.Routers[victimRouter].Middlewares {
-			if middleware := conf.HTTP.Middlewares[middlewareName]; middleware != nil && middleware.ForwardAuth != nil {
+			if middleware := conf.HTTP.Middlewares[middlewareName]; middleware != nil && ((middleware.ForwardAuth != nil) || (middleware.Snippet != nil && middleware.Snippet.Auth != nil)) {
 				victimHasForwardAuth = true
 			}
 		}
-		require.True(t, victimHasForwardAuth, "victim route did not receive ForwardAuth")
+		require.True(t, victimHasForwardAuth, "victim route did not receive auth-url middleware")
 		tenantHasForwardAuth := false
 		for _, middlewareName := range conf.HTTP.Routers[tenantRouter].Middlewares {
 			if middleware := conf.HTTP.Middlewares[middlewareName]; middleware != nil && middleware.ForwardAuth != nil {
 				tenantHasForwardAuth = true
 			}
 		}
-		require.False(t, tenantHasForwardAuth, "tenant route unexpectedly has ForwardAuth")
+		require.False(t, tenantHasForwardAuth, "tenant route unexpectedly has auth-url middleware")
 		mux := httpmuxer.NewMuxer(parser, nil)
 		for name, router := range conf.HTTP.Routers {
 			if len(router.EntryPoints) == 0 || router.EntryPoints[0] != "http" {
