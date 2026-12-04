@@ -6,6 +6,7 @@ on:
       - research/ingress-route-shadowing-live-test
     paths:
       - "pkg/middlewares/auth/basic_auth_crlf_research_test.go"
+      - "pkg/provider/file/basic_auth_crlf_research_test.go"
       - ".github/workflows/research-basic-auth-crlf.yml"
   workflow_dispatch:
 
@@ -21,5 +22,9 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-      - name: Run focused CRLF reproduction
-        run: go test ./pkg/middlewares/auth -run '^TestResearchBasicAuthCRLFInCommonAccessLog$' -count=1 -v
+      - name: Run middleware-level CRLF reproduction
+        run: go test ./pkg/middlewares/auth -run '^TestResearchBasicAuthCRLFInCommonAccessLog
+ -count=1 -v
+      - name: Run File-provider YAML CRLF reproduction
+        run: go test ./pkg/provider/file -run '^TestResearchBasicAuthCRLFLoadedFromDynamicYAML
+ -count=1 -v
