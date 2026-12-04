@@ -2,12 +2,14 @@ package auth
 
 import (
 	"io"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/traefik/traefik/v3/pkg/config/dynamic"
 	"github.com/traefik/traefik/v3/pkg/testhelpers"
@@ -39,7 +41,7 @@ func TestDigestAuthConcurrentReplay(t *testing.T) {
 		}
 
 		server := httptest.NewServer(middleware)
-		client := &http.Client{Timeout: server.Client().Timeout}
+		client := &http.Client{Timeout: 10 * time.Second}
 		req := testhelpers.MustNewRequest(http.MethodGet, server.URL+"/protected", nil)
 		digest := newDigestRequest("test", "test", client)
 		parts, err := digest.makeParts(req)
@@ -218,25 +220,39 @@ func TestDigestAuthConcurrentRollback(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		send := func(header string) error {
+		send := func(header string) (int, error) {
 			req := testhelpers.MustNewRequest(http.MethodGet, server.URL+"/protected", nil)
 			req.Header.Set(authorization, header)
 			resp, doErr := client.Do(req)
 			if doErr != nil {
-				return doErr
+				return 0, doErr
 			}
-			_, _ = io.Copy(io.Discard, resp.Body)
-			return resp.Body.Close()
+			_, copyErr := io.Copy(io.Discard, resp.Body)
+			closeErr := resp.Body.Close()
+			if copyErr != nil {
+				return resp.StatusCode, copyErr
+			}
+			return resp.StatusCode, closeErr
 		}
 
 		// Establish a known lower bound before racing higher nonce counts.
 		digest.nonceCount = nonceCount(0)
 		baselineHeader := digest.makeAuthorization(template, parts)
-		if err = send(baselineHeader); err != nil {
+		baselineStatus, sendErr := send(baselineHeader)
+		if sendErr != nil {
 			server.Close()
-			t.Fatalf("round %d: baseline request failed: %v", round+1, err)
+			t.Fatalf("round %d: baseline request failed: %v", round+1, sendErr)
 		}
-		<-acceptedHeaders
+		if baselineStatus != http.StatusNoContent {
+			server.Close()
+			t.Fatalf("round %d: baseline request status=%d; want %d", round+1, baselineStatus, http.StatusNoContent)
+		}
+		select {
+		case <-acceptedHeaders:
+		case <-time.After(10 * time.Second):
+			server.Close()
+			t.Fatalf("round %d: baseline request did not reach the protected handler", round+1)
+		}
 
 		headers := make([]string, concurrent)
 		for i := range concurrent {
@@ -250,8 +266,13 @@ func TestDigestAuthConcurrentRollback(t *testing.T) {
 		for _, header := range headers {
 			wg.Go(func() {
 				<-start
-				if sendErr := send(header); sendErr != nil {
+				status, sendErr := send(header)
+				if sendErr != nil {
 					errs <- sendErr
+					return
+				}
+				if status != http.StatusNoContent && status != http.StatusUnauthorized {
+					errs <- fmt.Errorf("unexpected concurrent response status %d", status)
 				}
 			})
 		}
@@ -283,14 +304,18 @@ func TestDigestAuthConcurrentRollback(t *testing.T) {
 			t.Errorf("round %d: no concurrent nonce-count request reached protected handler", round+1)
 			continue
 		}
-		if err = send(highestHeader); err != nil {
+		replayStatus, sendErr := send(highestHeader)
+		if sendErr != nil {
 			server.Close()
-			t.Errorf("round %d: replay probe failed: %v", round+1, err)
+			t.Errorf("round %d: replay probe failed: %v", round+1, sendErr)
 			continue
 		}
-		replayed := accepted.Load() > beforeReplay
-		t.Logf("rollback round %d: concurrent requests=%d; highest accepted nc=%s; replay of that exact accepted header=%t",
-			round+1, concurrent, highestNC, replayed)
+		replayed := replayStatus == http.StatusNoContent && accepted.Load() > beforeReplay
+		if replayStatus != http.StatusNoContent && replayStatus != http.StatusUnauthorized {
+			t.Errorf("round %d: replay probe returned unexpected status %d", round+1, replayStatus)
+		}
+		t.Logf("rollback round %d: concurrent requests=%d; highest accepted nc=%s; replay status=%d; replay of that exact accepted header=%t",
+			round+1, concurrent, highestNC, replayStatus, replayed)
 		server.Close()
 	}
 }
