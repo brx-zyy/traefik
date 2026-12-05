@@ -32,3 +32,10 @@ jobs:
           test "$ACCEPT_ONCE" -eq 20
           test "$RACE_COUNT" -eq 0
           echo "DIGEST_AUTH_CONCURRENCY_REGRESSION_PASSED=1"
+
+      - name: Measure serialized Digest authentication overhead
+        shell: bash
+        run: |
+          set -euo pipefail
+          go test ./pkg/middlewares/auth -run '^ -bench '^BenchmarkDigestAuthCheckAuth -benchmem -benchtime=3s | tee "$RUNNER_TEMP/digest-auth-benchmark.log"
+          grep -E 'BenchmarkDigestAuthCheckAuth/(serial|parallel)' "$RUNNER_TEMP/digest-auth-benchmark.log"
