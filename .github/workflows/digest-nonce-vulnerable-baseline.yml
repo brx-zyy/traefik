@@ -98,7 +98,42 @@ jobs:
           pathlib.Path(sys.argv[2]).write_text(test)
           PY
           cd "$WORK_DIR"
-          go test -count=1 -v -run '^TestDeterministicConcurrentNonceReplay
+          go test -count=1 -v -run '^TestDeterministicConcurrentNonceReplay      - name: Run isolated dependency reproducer under race detector
+        shell: bash
+        run: |
+          set -uo pipefail
+          cd research/go-http-auth-dependency-repro
+          go mod tidy
+          LOG="$RUNNER_TEMP/digest-vulnerable-baseline.log"
+          set +e
+          go test -race -count=20 -v ./... 2>&1 | tee "$LOG"
+          TEST_RC=${PIPESTATUS[0]}
+          set -e
+          echo "DEPENDENCY_TEST_EXIT=$TEST_RC"
+          echo "DEPENDENCY_RACE_WARNINGS=$(grep -c 'WARNING: DATA RACE' "$LOG" || true)"
+          echo "DEPENDENCY_REPLAY_ROUNDS=$(grep -c 'dependency-only identical-header replay:' "$LOG" || true)"
+          if [ "$TEST_RC" -ne 0 ] && ! grep -q 'WARNING: DATA RACE' "$LOG"; then
+            exit "$TEST_RC"
+          fi
+
+      - name: Run isolated dependency reproducer under race detector
+        shell: bash
+        run: |
+          set -uo pipefail
+          cd research/go-http-auth-dependency-repro
+          go mod tidy
+          LOG="$RUNNER_TEMP/digest-vulnerable-baseline.log"
+          set +e
+          go test -race -count=20 -v ./... 2>&1 | tee "$LOG"
+          TEST_RC=${PIPESTATUS[0]}
+          set -e
+          echo "DEPENDENCY_TEST_EXIT=$TEST_RC"
+          echo "DEPENDENCY_RACE_WARNINGS=$(grep -c 'WARNING: DATA RACE' "$LOG" || true)"
+          echo "DEPENDENCY_REPLAY_ROUNDS=$(grep -c 'dependency-only identical-header replay:' "$LOG" || true)"
+          if [ "$TEST_RC" -ne 0 ] && ! grep -q 'WARNING: DATA RACE' "$LOG"; then
+            exit "$TEST_RC"
+          fi
+
       - name: Run isolated dependency reproducer under race detector
         shell: bash
         run: |
