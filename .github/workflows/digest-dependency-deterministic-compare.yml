@@ -79,11 +79,11 @@ jobs:
             const username, realm, password = "alice", "test-realm", "secret"
             const uri, nc, cnonce, qop = "/resource", "00000001", "fixed-cnonce", "auth"
             ha1 := H(username + ":" + realm + ":" + password)
-            ha2 := H("GET:" + uri)
+            ha2 := H("POST:" + uri)
             response := H(strings.Join([]string{ha1, challenge["nonce"], nc, cnonce, qop, ha2}, ":"))
             header := fmt.Sprintf("Digest username=%q, realm=%q, nonce=%q, uri=%q, algorithm=MD5, response=%q, qop=auth, nc=%s, cnonce=%q, opaque=%q",
               username, realm, challenge["nonce"], uri, response, nc, cnonce, challenge["opaque"])
-            req := httptest.NewRequest(http.MethodGet, "http://example.test/resource", nil)
+            req := httptest.NewRequest(http.MethodPost, "http://example.test/resource", nil)
             req.Header.Set("Authorization", header)
             return req
           }
@@ -94,7 +94,8 @@ jobs:
               return H("alice:test-realm:secret")
             })
             req := deterministicAuthorization(t, da)
-            var accepted int32
+            var backendInvocations int32
+            protected := da.JustCheck(func(w http.ResponseWriter, _ *http.Request) { atomic.AddInt32(&backendInvocations, 1); w.WriteHeader(http.StatusNoContent) })
             var wg sync.WaitGroup
             release := make(chan struct{})
             arrived := make(chan struct{}, 2)
@@ -108,7 +109,7 @@ jobs:
               go func() {
                 defer wg.Done()
                 clone := req.Clone(req.Context())
-                if user, _ := da.CheckAuth(clone); user == "alice" { atomic.AddInt32(&accepted, 1) }
+                protected.ServeHTTP(httptest.NewRecorder(), clone)
               }()
             }
             if !fixed {
@@ -117,11 +118,11 @@ jobs:
               close(release)
             }
             wg.Wait()
-            got := atomic.LoadInt32(&accepted)
+            got := atomic.LoadInt32(&backendInvocations)
             want := int32(2)
             if fixed { want = 1 }
-            fmt.Printf("DETERMINISTIC_REPLAY fixed=%t concurrent=2 accepted=%d expected=%d\n", fixed, got, want)
-            if got != want { t.Fatalf("accepted %d requests, want %d", got, want) }
+            fmt.Printf("DETERMINISTIC_POST_REPLAY fixed=%t concurrent=2 backend_invocations=%d expected=%d\n", fixed, got, want)
+            if got != want { t.Fatalf("backend handler invoked %d times, want %d", got, want) }
           }
           GO
           cp "$RUNNER_TEMP/digest-test.go" "$RUNNER_TEMP/digest-vulnerable/digest_deterministic_test.go"
@@ -142,7 +143,7 @@ jobs:
           p.write_text(s[:start] + fn + s[end:])
           PY
 
-      - name: Prove vulnerable pinned dependency accepts duplicate replay
+      - name: Prove vulnerable pinned dependency executes a replayed POST twice
         shell: bash
         run: |
           set -euo pipefail
@@ -151,18 +152,18 @@ jobs:
           GORACE='exitcode=0' go test -race -count=1 -v -run '^TestDeterministicIdenticalNonceReplay$' 2>&1 | tee "$RUNNER_TEMP/vulnerable.log"
           status=${PIPESTATUS[0]}
           set -e
-          grep -q 'DETERMINISTIC_REPLAY fixed=false concurrent=2 accepted=2 expected=2' "$RUNNER_TEMP/vulnerable.log"
+          grep -q 'DETERMINISTIC_POST_REPLAY fixed=false concurrent=2 backend_invocations=2 expected=2' "$RUNNER_TEMP/vulnerable.log"
           grep -q 'WARNING: DATA RACE' "$RUNNER_TEMP/vulnerable.log"
-          echo "VULNERABLE_BASELINE_DUPLICATE_ACCEPTANCE=CONFIRMED"
+          echo "VULNERABLE_BASELINE_DUPLICATE_POST_EXECUTION=CONFIRMED"
           echo "VULNERABLE_TEST_EXIT=$status (race detector exit overridden only to inspect expected race)"
 
-      - name: Prove exclusive-lock candidate rejects duplicate replay
+      - name: Prove exclusive-lock candidate executes the POST only once
         shell: bash
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/digest-fixed"
           DIGEST_FIXED=1 go test -race -count=1 -v -run '^TestDeterministicIdenticalNonceReplay$' 2>&1 | tee "$RUNNER_TEMP/fixed.log"
           ! grep -q 'WARNING: DATA RACE' "$RUNNER_TEMP/fixed.log"
-          grep -q 'DETERMINISTIC_REPLAY fixed=true concurrent=2 accepted=1 expected=1' "$RUNNER_TEMP/fixed.log"
-          echo "EXCLUSIVE_LOCK_CANDIDATE_SINGLE_ACCEPTANCE=CONFIRMED"
+          grep -q 'DETERMINISTIC_POST_REPLAY fixed=true concurrent=2 backend_invocations=1 expected=1' "$RUNNER_TEMP/fixed.log"
+          echo "EXCLUSIVE_LOCK_CANDIDATE_SINGLE_POST_EXECUTION=CONFIRMED"
           echo "DIGEST_DEPENDENCY_COMPARISON_PASSED=1"
