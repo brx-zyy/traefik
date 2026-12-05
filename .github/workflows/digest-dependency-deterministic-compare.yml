@@ -28,6 +28,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/digest-vulnerable" "$RUNNER_TEMP/digest-fixed"
           cp -a "$SRC/." "$RUNNER_TEMP/digest-vulnerable/"
           cp -a "$SRC/." "$RUNNER_TEMP/digest-fixed/"
+          chmod -R u+w "$RUNNER_TEMP/digest-vulnerable" "$RUNNER_TEMP/digest-fixed"
           echo "PINNED_SOURCE=$SRC"
           echo "DEPENDENCY_COMMIT=b975dcaa8c48852239f43da543819c86030b156f"
 
