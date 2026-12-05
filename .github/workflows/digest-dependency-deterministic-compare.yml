@@ -126,9 +126,10 @@ jobs:
           cp "$RUNNER_TEMP/digest-test.go" "$RUNNER_TEMP/digest-vulnerable/digest_deterministic_test.go"
           cp "$RUNNER_TEMP/digest-test.go" "$RUNNER_TEMP/digest-fixed/digest_deterministic_test.go"
 
-          python3 - <<'PY'
+          FIXED_DIGEST_FILE="$RUNNER_TEMP/digest-fixed/digest.go" python3 - <<'PY'
           from pathlib import Path
-          p = Path("$RUNNER_TEMP/digest-fixed/digest.go")
+          import os
+          p = Path(os.environ["FIXED_DIGEST_FILE"])
           s = p.read_text()
           start = s.index("func (da *DigestAuth) CheckAuth(")
           end = s.index("\n}", start) + 2
