@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"net/http"
@@ -238,5 +239,51 @@ func TestDigestAuthConcurrentIdenticalReplay(t *testing.T) {
 	for requestErr := range errs {
 		require.NoError(t, requestErr)
 	}
-	t.Logf("Traefik middleware identical-header replay: concurrent=%d accepted=%d", workers, accepted.Load())
+	got := accepted.Load()
+	t.Logf("Traefik middleware identical-header replay: concurrent=%d accepted=%d", workers, got)
+	require.Equal(t, int64(1), got, "the same Digest nonce-count must be accepted only once")
+}
+
+
+// BenchmarkDigestAuthCheckAuth measures the cost of the middleware's serialized
+// Digest validation in serial and parallel request workloads.
+func BenchmarkDigestAuthCheckAuth(b *testing.B) {
+	newMiddleware := func() (http.Handler, string) {
+		next := http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})
+		middleware, err := NewDigest(context.Background(), next, dynamic.DigestAuth{
+			Users: []string{"repro:traefik:" + getMD5([]string{"repro", "traefik", "secret"})},
+		}, "digest-benchmark")
+		if err != nil {
+			b.Fatal(err)
+		}
+		request := httptest.NewRequest(http.MethodGet, "http://example.com/resource", nil)
+		dr := newDigestRequest("repro", "secret", http.DefaultClient)
+		parts, err := dr.makeParts(request)
+		if err != nil {
+			b.Fatal(err)
+		}
+		return middleware, dr.makeAuthorization(request, parts)
+	}
+
+	b.Run("serial", func(b *testing.B) {
+		middleware, header := newMiddleware()
+		b.ReportAllocs()
+		for i := 0; i < b.N; i++ {
+			req := httptest.NewRequest(http.MethodGet, "http://example.com/resource", nil)
+			req.Header.Set(authorization, header)
+			middleware.ServeHTTP(httptest.NewRecorder(), req)
+		}
+	})
+
+	b.Run("parallel", func(b *testing.B) {
+		middleware, header := newMiddleware()
+		b.ReportAllocs()
+		b.RunParallel(func(pb *testing.PB) {
+			for pb.Next() {
+				req := httptest.NewRequest(http.MethodGet, "http://example.com/resource", nil)
+				req.Header.Set(authorization, header)
+				middleware.ServeHTTP(httptest.NewRecorder(), req)
+			}
+		})
+	})
 }
