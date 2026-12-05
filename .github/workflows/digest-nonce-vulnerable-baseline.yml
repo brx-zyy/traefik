@@ -61,10 +61,28 @@ jobs:
           echo "MIDDLEWARE_TEST_EXIT=$TEST_RC"
           echo "MIDDLEWARE_RACE_WARNINGS=$(grep -c 'WARNING: DATA RACE' "$LOG" || true)"
           echo "MIDDLEWARE_DETERMINISTIC_REPLAY=$(grep -c 'deterministic Traefik middleware identical-header replay: concurrent=2 accepted=2' "$LOG" || true)"
-          if [ "$TEST_RC" -ne 0 ]; then
+          REPLAY_COUNT="$(grep -c 'deterministic Traefik middleware identical-header replay: concurrent=2 accepted=2' "$LOG" || true)"
+          RACE_COUNT="$(grep -c 'WARNING: DATA RACE' "$LOG" || true)"
+          FAIL_LINES="$(grep '^--- FAIL:' "$LOG" || true)"
+          echo "EXPECTED_REPLAY_COUNT=$REPLAY_COUNT"
+          echo "EXPECTED_RACE_COUNT=$RACE_COUNT"
+          echo "FAILING_TESTS=$FAIL_LINES"
+          # The vulnerable baseline is expected to exit non-zero when -race
+          # catches the deliberately synchronized nonce-state race. Accept
+          # only that exact outcome; reject missing replay or unrelated failures.
+          if [ "$REPLAY_COUNT" -ne 20 ] || [ "$RACE_COUNT" -lt 1 ]; then
+            echo "Expected deterministic duplicate acceptance and a race-detector warning."
+            exit 1
+          fi
+          if echo "$FAIL_LINES" | grep -v 'TestDigestAuthDeterministicConcurrentNonceReplay' | grep -q .; then
+            echo "Unexpected middleware test failure."
+            exit 1
+          fi
+          if [ "$TEST_RC" -ne 0 ] && [ -z "$FAIL_LINES" ]; then
+            echo "Middleware test exited non-zero without the expected race failure."
             exit "$TEST_RC"
           fi
-          grep -q 'deterministic Traefik middleware identical-header replay: concurrent=2 accepted=2' "$LOG"
+          echo "EXPECTED_VULNERABLE_BASELINE_CONFIRMED=1"
 
       - name: Run isolated dependency reproducer under race detector
         shell: bash
