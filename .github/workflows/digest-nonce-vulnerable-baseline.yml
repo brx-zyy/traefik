@@ -37,5 +37,5 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          go test ./pkg/middlewares/auth -run '^ -bench '^BenchmarkDigestAuthCheckAuth -benchmem -benchtime=3s | tee "$RUNNER_TEMP/digest-auth-benchmark.log"
+          go test ./pkg/middlewares/auth -run=^$ -bench=BenchmarkDigestAuthCheckAuth -benchmem -benchtime=3s | tee "$RUNNER_TEMP/digest-auth-benchmark.log"
           grep -E 'BenchmarkDigestAuthCheckAuth/(serial|parallel)' "$RUNNER_TEMP/digest-auth-benchmark.log"
