@@ -6,7 +6,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -177,4 +180,63 @@ func TestDigestAuthUserHeaderCanonical(t *testing.T) {
 
 	assert.Equal(t, http.StatusOK, res.StatusCode)
 	assert.True(t, nextCalled)
+}
+
+
+// TestDigestAuthConcurrentIdenticalReplay exercises the real Traefik DigestAuth
+// middleware with one valid Authorization header submitted concurrently.
+func TestDigestAuthConcurrentIdenticalReplay(t *testing.T) {
+	var accepted atomic.Int64
+	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		accepted.Add(1)
+		w.WriteHeader(http.StatusNoContent)
+	})
+	middleware, err := NewDigest(t.Context(), next, dynamic.DigestAuth{
+		Users: []string{"repro:traefik:" + getMD5([]string{"repro", "traefik", "secret"})},
+	}, "digest-replay-test")
+	require.NoError(t, err)
+
+	server := httptest.NewServer(middleware)
+	defer server.Close()
+
+	client := &http.Client{Timeout: 10 * time.Second}
+	request, err := http.NewRequest(http.MethodGet, server.URL+"/resource", nil)
+	require.NoError(t, err)
+	dr := newDigestRequest("repro", "secret", client)
+	parts, err := dr.makeParts(request)
+	require.NoError(t, err)
+	require.NotNil(t, parts)
+	header := dr.makeAuthorization(request, parts)
+
+	const workers = 128
+	start := make(chan struct{})
+	errs := make(chan error, workers)
+	var wg sync.WaitGroup
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			req, reqErr := http.NewRequest(http.MethodGet, server.URL+"/resource", nil)
+			if reqErr != nil {
+				errs <- reqErr
+				return
+			}
+			req.Header.Set(authorization, header)
+			resp, doErr := client.Do(req)
+			if doErr != nil {
+				errs <- doErr
+				return
+			}
+			_, _ = io.Copy(io.Discard, resp.Body)
+			_ = resp.Body.Close()
+		}()
+	}
+	close(start)
+	wg.Wait()
+	close(errs)
+	for requestErr := range errs {
+		require.NoError(t, requestErr)
+	}
+	t.Logf("Traefik middleware identical-header replay: concurrent=%d accepted=%d", workers, accepted.Load())
 }
