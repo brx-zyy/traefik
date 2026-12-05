@@ -60,6 +60,7 @@ jobs:
 
           import (
             "fmt"
+            "io"
             "net/http"
             "net/http/httptest"
             "os"
@@ -95,7 +96,8 @@ jobs:
             })
             req := deterministicAuthorization(t, da)
             var backendInvocations int32
-            protected := da.JustCheck(func(w http.ResponseWriter, _ *http.Request) { atomic.AddInt32(&backendInvocations, 1); w.WriteHeader(http.StatusNoContent) })
+            payloads := make(chan string, 2)
+            protected := da.JustCheck(func(w http.ResponseWriter, r *http.Request) { body, _ := io.ReadAll(r.Body); payloads <- string(body); atomic.AddInt32(&backendInvocations, 1); w.WriteHeader(http.StatusNoContent) })
             var wg sync.WaitGroup
             release := make(chan struct{})
             arrived := make(chan struct{}, 2)
@@ -104,13 +106,16 @@ jobs:
               DigestAuthAfterNonceRead = func() { arrived <- struct{}{}; <-release }
               defer func(){ DigestAuthAfterNonceRead = nil }()
             }
+            bodies := []string{"transfer=10", "transfer=1000000"}
             for i := 0; i < 2; i++ {
               wg.Add(1)
-              go func() {
+              go func(i int) {
                 defer wg.Done()
                 clone := req.Clone(req.Context())
+                clone.Body = io.NopCloser(strings.NewReader(bodies[i]))
+                clone.ContentLength = int64(len(bodies[i]))
                 protected.ServeHTTP(httptest.NewRecorder(), clone)
-              }()
+              }(i)
             }
             if !fixed {
               <-arrived
@@ -118,11 +123,16 @@ jobs:
               close(release)
             }
             wg.Wait()
+            close(payloads)
+            seenBodies := map[string]bool{}
+            for body := range payloads { seenBodies[body] = true }
             got := atomic.LoadInt32(&backendInvocations)
             want := int32(2)
             if fixed { want = 1 }
             fmt.Printf("DETERMINISTIC_POST_REPLAY fixed=%t concurrent=2 backend_invocations=%d expected=%d\n", fixed, got, want)
             if got != want { t.Fatalf("backend handler invoked %d times, want %d", got, want) }
+            if !fixed && (!seenBodies["transfer=10"] || !seenBodies["transfer=1000000"]) { t.Fatalf("expected both original and modified POST bodies to reach backend, got %#v", seenBodies) }
+            if !fixed { fmt.Printf("COUNTERFEIT_POST_BODY_REPLAY original_and_modified_bodies_both_accepted=true\n") }
           }
           GO
           cp "$RUNNER_TEMP/digest-test.go" "$RUNNER_TEMP/digest-vulnerable/digest_deterministic_test.go"
