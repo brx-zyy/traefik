@@ -1,0 +1,166 @@
+name: Digest dependency deterministic comparison
+
+on:
+  push:
+    branches:
+      - research/digest-dependency-repro-clean
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.0'
+          cache: false
+
+      - name: Fetch exact pinned dependency
+        shell: bash
+        run: |
+          set -euo pipefail
+          MOD='github.com/containous/go-http-auth@v0.4.1-0.20260804094822-b975dcaa8c48'
+          INFO="$(go mod download -json "$MOD")"
+          SRC="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["Dir"])' <<< "$INFO")"
+          mkdir -p "$RUNNER_TEMP/digest-vulnerable" "$RUNNER_TEMP/digest-fixed"
+          cp -a "$SRC/." "$RUNNER_TEMP/digest-vulnerable/"
+          cp -a "$SRC/." "$RUNNER_TEMP/digest-fixed/"
+          echo "PINNED_SOURCE=$SRC"
+          echo "DEPENDENCY_COMMIT=b975dcaa8c48852239f43da543819c86030b156f"
+
+      - name: Instrument isolated copies and install deterministic test
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/instrument.py" <<'PY'
+          from pathlib import Path
+          import sys
+          root = Path(sys.argv[1])
+          p = root / "digest.go"
+          s = p.read_text()
+          marker = "type digestClient struct {"
+          if marker not in s:
+              raise SystemExit("digestClient marker not found")
+          s = s.replace(marker, "var DigestAuthAfterNonceRead func()\n\n" + marker, 1)
+          marker = "lastSeenNc := client.nc"
+          if marker not in s:
+              raise SystemExit("nonce read marker not found")
+          s = s.replace(marker, marker + "\n\tif DigestAuthAfterNonceRead != nil { DigestAuthAfterNonceRead() }", 1)
+          p.write_text(s)
+          PY
+          python3 "$RUNNER_TEMP/instrument.py" "$RUNNER_TEMP/digest-vulnerable"
+          python3 "$RUNNER_TEMP/instrument.py" "$RUNNER_TEMP/digest-fixed"
+
+          cat > "$RUNNER_TEMP/digest-test.go" <<'GO'
+          package auth
+
+          import (
+            "fmt"
+            "net/http"
+            "net/http/httptest"
+            "os"
+            "strings"
+            "sync"
+            "sync/atomic"
+            "testing"
+          )
+
+          func deterministicAuthorization(t *testing.T, da *DigestAuth) *http.Request {
+            t.Helper()
+            challengeReq := httptest.NewRequest(http.MethodGet, "http://example.test/resource", nil)
+            challengeRes := httptest.NewRecorder()
+            da.RequireAuth(challengeRes, challengeReq)
+            challenge := DigestAuthParams(challengeRes.Header().Get("WWW-Authenticate"))
+            if challenge == nil { t.Fatal("missing Digest challenge") }
+            const username, realm, password = "alice", "test-realm", "secret"
+            const uri, nc, cnonce, qop = "/resource", "00000001", "fixed-cnonce", "auth"
+            ha1 := H(username + ":" + realm + ":" + password)
+            ha2 := H("GET:" + uri)
+            response := H(strings.Join([]string{ha1, challenge["nonce"], nc, cnonce, qop, ha2}, ":"))
+            header := fmt.Sprintf("Digest username=%q, realm=%q, nonce=%q, uri=%q, algorithm=MD5, response=%q, qop=auth, nc=%s, cnonce=%q, opaque=%q",
+              username, realm, challenge["nonce"], uri, response, nc, cnonce, challenge["opaque"])
+            req := httptest.NewRequest(http.MethodGet, "http://example.test/resource", nil)
+            req.Header.Set("Authorization", header)
+            return req
+          }
+
+          func TestDeterministicIdenticalNonceReplay(t *testing.T) {
+            da := NewDigestAuthenticator("test-realm", func(user, realm string) string {
+              if user != "alice" || realm != "test-realm" { return "" }
+              return H("alice:test-realm:secret")
+            })
+            req := deterministicAuthorization(t, da)
+            var accepted int32
+            var wg sync.WaitGroup
+            release := make(chan struct{})
+            arrived := make(chan struct{}, 2)
+            fixed := os.Getenv("DIGEST_FIXED") == "1"
+            if !fixed {
+              DigestAuthAfterNonceRead = func() { arrived <- struct{}{}; <-release }
+              defer func(){ DigestAuthAfterNonceRead = nil }()
+            }
+            for i := 0; i < 2; i++ {
+              wg.Add(1)
+              go func() {
+                defer wg.Done()
+                clone := req.Clone(req.Context())
+                if user, _ := da.CheckAuth(clone); user == "alice" { atomic.AddInt32(&accepted, 1) }
+              }()
+            }
+            if !fixed {
+              <-arrived
+              <-arrived
+              close(release)
+            }
+            wg.Wait()
+            got := atomic.LoadInt32(&accepted)
+            want := int32(2)
+            if fixed { want = 1 }
+            fmt.Printf("DETERMINISTIC_REPLAY fixed=%t concurrent=2 accepted=%d expected=%d\n", fixed, got, want)
+            if got != want { t.Fatalf("accepted %d requests, want %d", got, want) }
+          }
+          GO
+          cp "$RUNNER_TEMP/digest-test.go" "$RUNNER_TEMP/digest-vulnerable/digest_deterministic_test.go"
+          cp "$RUNNER_TEMP/digest-test.go" "$RUNNER_TEMP/digest-fixed/digest_deterministic_test.go"
+
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("$RUNNER_TEMP/digest-fixed/digest.go")
+          s = p.read_text()
+          start = s.index("func (da *DigestAuth) CheckAuth(")
+          end = s.index("\n}", start) + 2
+          fn = s[start:end]
+          if "da.mutex.RLock()" not in fn or "defer da.mutex.RUnlock()" not in fn:
+              raise SystemExit("expected CheckAuth read lock not found")
+          fn = fn.replace("da.mutex.RLock()", "da.mutex.Lock()", 1)
+          fn = fn.replace("defer da.mutex.RUnlock()", "defer da.mutex.Unlock()", 1)
+          p.write_text(s[:start] + fn + s[end:])
+          PY
+
+      - name: Prove vulnerable pinned dependency accepts duplicate replay
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/digest-vulnerable"
+          set +e
+          GORACE='exitcode=0' go test -race -count=1 -v -run '^TestDeterministicIdenticalNonceReplay$' 2>&1 | tee "$RUNNER_TEMP/vulnerable.log"
+          status=${PIPESTATUS[0]}
+          set -e
+          grep -q 'DETERMINISTIC_REPLAY fixed=false concurrent=2 accepted=2 expected=2' "$RUNNER_TEMP/vulnerable.log"
+          grep -q 'WARNING: DATA RACE' "$RUNNER_TEMP/vulnerable.log"
+          echo "VULNERABLE_BASELINE_DUPLICATE_ACCEPTANCE=CONFIRMED"
+          echo "VULNERABLE_TEST_EXIT=$status (race detector exit overridden only to inspect expected race)"
+
+      - name: Prove exclusive-lock candidate rejects duplicate replay
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/digest-fixed"
+          DIGEST_FIXED=1 go test -race -count=1 -v -run '^TestDeterministicIdenticalNonceReplay$' 2>&1 | tee "$RUNNER_TEMP/fixed.log"
+          ! grep -q 'WARNING: DATA RACE' "$RUNNER_TEMP/fixed.log"
+          grep -q 'DETERMINISTIC_REPLAY fixed=true concurrent=2 accepted=1 expected=1' "$RUNNER_TEMP/fixed.log"
+          echo "EXCLUSIVE_LOCK_CANDIDATE_SINGLE_ACCEPTANCE=CONFIRMED"
+          echo "DIGEST_DEPENDENCY_COMPARISON_PASSED=1"
