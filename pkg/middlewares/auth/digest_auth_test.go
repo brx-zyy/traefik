@@ -245,10 +245,12 @@ func TestDigestAuthConcurrentIdenticalReplay(t *testing.T) {
 }
 
 
-// BenchmarkDigestAuthCheckAuth measures the cost of the middleware's serialized
-// Digest validation in serial and parallel request workloads.
+// BenchmarkDigestAuthCheckAuth measures the cost of validating fresh, valid
+// Digest requests. Each operation gets a monotonically increasing nonce-count;
+// replayed headers would otherwise benchmark rejection rather than authentication.
 func BenchmarkDigestAuthCheckAuth(b *testing.B) {
-	newMiddleware := func() (http.Handler, string) {
+	newBenchmarkFixture := func(b *testing.B) (http.Handler, string, map[string]string, string) {
+		b.Helper()
 		next := http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})
 		middleware, err := NewDigest(context.Background(), next, dynamic.DigestAuth{
 			Users: []string{"repro:traefik:" + getMD5([]string{"repro", "traefik", "secret"})},
@@ -256,32 +258,57 @@ func BenchmarkDigestAuthCheckAuth(b *testing.B) {
 		if err != nil {
 			b.Fatal(err)
 		}
-		request := httptest.NewRequest(http.MethodGet, "http://example.com/resource", nil)
-		dr := newDigestRequest("repro", "secret", http.DefaultClient)
+
+		server := httptest.NewServer(middleware)
+		b.Cleanup(server.Close)
+		request, err := http.NewRequest(http.MethodGet, server.URL+"/resource", nil)
+		if err != nil {
+			b.Fatal(err)
+		}
+		challengeClient := &http.Client{Timeout: 10 * time.Second}
+		dr := newDigestRequest("repro", "secret", challengeClient)
 		parts, err := dr.makeParts(request)
 		if err != nil {
 			b.Fatal(err)
 		}
-		return middleware, dr.makeAuthorization(request, parts)
+		if parts == nil {
+			b.Fatal("expected Digest challenge")
+		}
+		return middleware, server.URL + "/resource", parts, dr.username
 	}
 
 	b.Run("serial", func(b *testing.B) {
-		middleware, header := newMiddleware()
+		middleware, target, parts, username := newBenchmarkFixture(b)
 		b.ReportAllocs()
+		b.ResetTimer()
 		for i := 0; i < b.N; i++ {
-			req := httptest.NewRequest(http.MethodGet, "http://example.com/resource", nil)
-			req.Header.Set(authorization, header)
+			req, err := http.NewRequest(http.MethodGet, target, nil)
+			if err != nil {
+				b.Fatal(err)
+			}
+			dr := newDigestRequest(username, "secret", http.DefaultClient)
+			dr.nonceCount = nonceCount(i)
+			req.Header.Set(authorization, dr.makeAuthorization(req, parts))
 			middleware.ServeHTTP(httptest.NewRecorder(), req)
 		}
 	})
 
 	b.Run("parallel", func(b *testing.B) {
-		middleware, header := newMiddleware()
+		middleware, target, parts, username := newBenchmarkFixture(b)
+		var nonceSequence atomic.Int64
 		b.ReportAllocs()
+		b.ResetTimer()
 		b.RunParallel(func(pb *testing.PB) {
 			for pb.Next() {
-				req := httptest.NewRequest(http.MethodGet, "http://example.com/resource", nil)
-				req.Header.Set(authorization, header)
+				nc := nonceSequence.Add(1) - 1
+				req, err := http.NewRequest(http.MethodGet, target, nil)
+				if err != nil {
+					b.Error(err)
+					return
+				}
+				dr := newDigestRequest(username, "secret", http.DefaultClient)
+				dr.nonceCount = nonceCount(nc)
+				req.Header.Set(authorization, dr.makeAuthorization(req, parts))
 				middleware.ServeHTTP(httptest.NewRecorder(), req)
 			}
 		})
