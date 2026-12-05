@@ -18,6 +18,29 @@ jobs:
         with:
           go-version: '1.27.0'
           cache: false
+      - name: Instrument the pinned DigestAuth dependency for deterministic middleware scheduling
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="v0.4.1-0.20260804094822-b975dcaa8c48"
+          DEP_DIR="$(go mod download -json "github.com/abbot/go-http-auth" | jq -r .Dir)"
+          test -n "$DEP_DIR"
+          WORK_DIR="$RUNNER_TEMP/go-http-auth-instrumented"
+          rm -rf "$WORK_DIR"
+          mkdir -p "$WORK_DIR"
+          cp -a "$DEP_DIR/." "$WORK_DIR/"
+          chmod -R u+rwX "$WORK_DIR"
+          python3 - "$WORK_DIR/digest.go" <<'PY'
+          import pathlib, sys
+          p = pathlib.Path(sys.argv[1])
+          s = p.read_text()
+          anchor = "\tlastSeenNc := client.nc\n"
+          assert s.count(anchor) == 1
+          s = s.replace("type digestClient struct {", "var DigestAuthAfterNonceRead func()\\n\\ntype digestClient struct {", 1)
+          s = s.replace(anchor, anchor + "\tif DigestAuthAfterNonceRead != nil { DigestAuthAfterNonceRead() }\\n", 1)
+          p.write_text(s)
+          PY
+          go mod edit -replace="github.com/abbot/go-http-auth=$WORK_DIR"
       - name: Run actual Traefik DigestAuth middleware under race detector
         shell: bash
         run: |
