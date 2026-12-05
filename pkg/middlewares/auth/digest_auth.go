@@ -64,9 +64,11 @@ func (d *digestAuth) GetTracingInformation() (string, string) {
 func (d *digestAuth) ServeHTTP(rw http.ResponseWriter, req *http.Request) {
 	logger := middlewares.GetLogger(req.Context(), d.name, typeNameDigest)
 
-	d.checkAuthMu.Lock()
-	username, authinfo := d.auth.CheckAuth(req)
-	d.checkAuthMu.Unlock()
+	username, authinfo := func() (string, *string) {
+		d.checkAuthMu.Lock()
+		defer d.checkAuthMu.Unlock()
+		return d.auth.CheckAuth(req)
+	}()
 	if username == "" {
 		headerField := d.headerField
 		if d.headerField == "" {
