@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 
 	goauth "github.com/abbot/go-http-auth"
 	"github.com/traefik/traefik/v3/pkg/config/dynamic"
@@ -19,6 +20,9 @@ const (
 )
 
 type digestAuth struct {
+	// checkAuthMu serializes calls into go-http-auth, whose DigestAuth nonce
+	// client state is not safe for concurrent mutation.
+	checkAuthMu  sync.Mutex
 	next         http.Handler
 	auth         *goauth.DigestAuth
 	users        map[string]string
@@ -60,7 +64,9 @@ func (d *digestAuth) GetTracingInformation() (string, string) {
 func (d *digestAuth) ServeHTTP(rw http.ResponseWriter, req *http.Request) {
 	logger := middlewares.GetLogger(req.Context(), d.name, typeNameDigest)
 
+	d.checkAuthMu.Lock()
 	username, authinfo := d.auth.CheckAuth(req)
+	d.checkAuthMu.Unlock()
 	if username == "" {
 		headerField := d.headerField
 		if d.headerField == "" {
