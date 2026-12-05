@@ -13,6 +13,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	goauth "github.com/abbot/go-http-auth"
 	"github.com/traefik/traefik/v3/pkg/config/dynamic"
 	"github.com/traefik/traefik/v3/pkg/testhelpers"
 )
@@ -239,4 +240,54 @@ func TestDigestAuthConcurrentIdenticalReplay(t *testing.T) {
 		require.NoError(t, requestErr)
 	}
 	t.Logf("Traefik middleware identical-header replay: concurrent=%d accepted=%d", workers, accepted.Load())
+}
+
+// TestDigestAuthDeterministicConcurrentNonceReplay forces two requests through
+// Traefik's real middleware after both have read the same nonce-count state.
+func TestDigestAuthDeterministicConcurrentNonceReplay(t *testing.T) {
+	var accepted atomic.Int64
+	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		accepted.Add(1)
+		w.WriteHeader(http.StatusNoContent)
+	})
+	middleware, err := NewDigest(t.Context(), next, dynamic.DigestAuth{
+		Users: []string{"repro:traefik:" + getMD5([]string{"repro", "traefik", "secret"})},
+	}, "digest-deterministic-replay-test")
+	require.NoError(t, err)
+
+	server := httptest.NewServer(middleware)
+	defer server.Close()
+
+	client := &http.Client{Timeout: 10 * time.Second}
+	request, err := http.NewRequest(http.MethodGet, server.URL+"/resource", nil)
+	require.NoError(t, err)
+	dr := newDigestRequest("repro", "secret", client)
+	parts, err := dr.makeParts(request)
+	require.NoError(t, err)
+	require.NotNil(t, parts)
+	header := dr.makeAuthorization(request, parts)
+
+	bothRead := make(chan struct{})
+	var arrived atomic.Int32
+	goauth.DigestAuthAfterNonceRead = func() {
+		if arrived.Add(1) == 2 {
+			close(bothRead)
+		}
+		<-bothRead
+	}
+	defer func() { goauth.DigestAuthAfterNonceRead = nil }()
+
+	var wg sync.WaitGroup
+	for i := 0; i < 2; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			req := httptest.NewRequest(http.MethodGet, server.URL+"/resource", nil)
+			req.Header.Set(authorization, header)
+			middleware.ServeHTTP(httptest.NewRecorder(), req)
+		}()
+	}
+	wg.Wait()
+	t.Logf("deterministic Traefik middleware identical-header replay: concurrent=2 accepted=%d", accepted.Load())
+	require.EqualValues(t, 2, accepted.Load(), "both identical requests should pass the synchronized nonce-count check")
 }
